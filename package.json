@@ -1,0 +1,14 @@
+{
+  "name": "biblia-planos",
+  "private": true,
+  "description": "Bíblia — Planos de Leitura (Cloudflare Pages + Functions + D1)",
+  "scripts": {
+    "dev": "wrangler d1 execute biblia --local --file=schema.sql && wrangler pages dev --port 8788",
+    "db:create": "wrangler d1 create biblia",
+    "db:init": "wrangler d1 execute biblia --remote --file=schema.sql",
+    "db:migrate": "wrangler d1 execute biblia --remote --file=migrations/0002_destaques_e_atividade.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^3.114.0"
+  }
+}

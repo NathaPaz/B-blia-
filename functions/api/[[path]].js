@@ -1,0 +1,605 @@
+// API do app (Cloudflare Pages Functions + banco D1).
+// Variáveis de ambiente: GOOGLE_CLIENT_ID (obrigatória), DEV_LOGIN=1 (só para testes locais).
+// Banco: binding D1 chamado DB.
+
+const BOOKS = 'GEN EXO LEV NUM DEU JOS JDG RUT 1SA 2SA 1KI 2KI 1CH 2CH EZR NEH EST JOB PSA PRO ECC SNG ISA JER LAM EZK DAN HOS JOL AMO OBA JON MIC NAM HAB ZEP HAG ZEC MAL MAT MRK LUK JHN ACT ROM 1CO 2CO GAL EPH PHP COL 1TH 2TH 1TI 2TI TIT PHM HEB JAS 1PE 2PE 1JN 2JN 3JN JUD REV'.split(' ');
+const COLORS = ['yellow', 'green', 'blue', 'pink', 'orange', 'purple'];
+const SESSION_DAYS = 60;
+const now = () => Date.now();
+const uid = () => crypto.randomUUID();
+
+/* ---------- respostas ---------- */
+class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const fail = (status, msg) => { throw new HttpError(status, msg); };
+const json = (data, status = 200, headers = {}) =>
+  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
+
+/* ---------- validação ---------- */
+const str = (v, max, { required = false, name = 'texto' } = {}) => {
+  if (v == null) v = '';
+  if (typeof v !== 'string') fail(400, `${name} inválido`);
+  v = v.trim();
+  if (required && !v) fail(400, `${name} é obrigatório`);
+  if (v.length > max) fail(400, `${name} muito longo (máx. ${max})`);
+  return v;
+};
+const int = (v, min, max, name = 'número') => {
+  if (!Number.isInteger(v) || v < min || v > max) fail(400, `${name} inválido`);
+  return v;
+};
+const isoDate = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : fail(400, 'data inválida'));
+const book = v => (BOOKS.includes(v) ? v : fail(400, 'livro inválido'));
+const kind = v => (typeof v === 'string' && /^[a-z0-9-]{2,40}$/.test(v) ? v : fail(400, 'plano inválido'));
+const color = v => (COLORS.includes(v) ? v : 'yellow');
+
+/* ---------- utilidades de cripto ---------- */
+const b64urlToBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+const bytesToB64url = b => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function sha256(text) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return bytesToB64url(new Uint8Array(h));
+}
+function inviteCode() {
+  const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const r = crypto.getRandomValues(new Uint8Array(6));
+  return Array.from(r, x => A[x % A.length]).join('');
+}
+
+/* ---------- login com Google ---------- */
+let jwksCache = { keys: null, exp: 0 };
+async function googleKeys() {
+  if (jwksCache.keys && jwksCache.exp > now()) return jwksCache.keys;
+  const res = await fetch('https://www.googleapis.com/oauth2/v3/certs');
+  if (!res.ok) fail(502, 'Não foi possível validar o login do Google');
+  const maxAge = +(/max-age=(\d+)/.exec(res.headers.get('cache-control') || '')?.[1] || 3600);
+  jwksCache = { keys: (await res.json()).keys, exp: now() + maxAge * 1000 };
+  return jwksCache.keys;
+}
+async function verifyGoogleToken(token, clientId) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3) fail(401, 'Login inválido');
+  const header = JSON.parse(new TextDecoder().decode(b64urlToBytes(parts[0])));
+  const payload = JSON.parse(new TextDecoder().decode(b64urlToBytes(parts[1])));
+  if (header.alg !== 'RS256') fail(401, 'Login inválido');
+  const jwk = (await googleKeys()).find(k => k.kid === header.kid);
+  if (!jwk) fail(401, 'Login inválido');
+  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64urlToBytes(parts[2]), new TextEncoder().encode(parts[0] + '.' + parts[1]));
+  if (!ok) fail(401, 'Login inválido');
+  if (payload.aud !== clientId) fail(401, 'Login de outro aplicativo');
+  if (!['accounts.google.com', 'https://accounts.google.com'].includes(payload.iss)) fail(401, 'Login inválido');
+  if (payload.exp * 1000 < now()) fail(401, 'Login expirado, tente de novo');
+  if (!payload.email_verified) fail(401, 'E-mail do Google não verificado');
+  return payload;
+}
+
+async function startSession(env, request, userId) {
+  const token = bytesToB64url(crypto.getRandomValues(new Uint8Array(32)));
+  const expires = now() + SESSION_DAYS * 86400000;
+  await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').bind(await sha256(token), userId, expires).run();
+  const secure = new URL(request.url).protocol === 'https:' ? ' Secure;' : '';
+  return `sid=${token}; Path=/; HttpOnly;${secure} SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}`;
+}
+function readCookie(request, name) {
+  const m = (request.headers.get('cookie') || '').match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+  return m ? m[1] : null;
+}
+async function currentUser(env, request) {
+  const token = readCookie(request, 'sid');
+  if (!token) return null;
+  const row = await env.DB.prepare(
+    'SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?'
+  ).bind(await sha256(token), now()).first();
+  return row || null;
+}
+const publicUser = u => ({ id: u.id, name: u.name, email: u.email, picture: u.picture });
+
+/* ---------- consultas reutilizadas ---------- */
+async function myPlans(env, userId) {
+  const plans = (await env.DB.prepare('SELECT * FROM plans WHERE user_id = ? ORDER BY created_at').bind(userId).all()).results;
+  const days = (await env.DB.prepare(
+    'SELECT d.plan_id, d.day, d.done_at FROM plan_days d JOIN plans p ON p.id = d.plan_id WHERE p.user_id = ?'
+  ).bind(userId).all()).results;
+  const map = {};
+  for (const d of days) (map[d.plan_id] ||= []).push([d.day, d.done_at]);
+  return plans.map(p => ({ id: p.id, kind: p.kind, days: p.days, start: p.start, name: p.name, communityId: p.community_id, createdAt: p.created_at, done: map[p.id] || [] }));
+}
+async function ownPlan(env, user, id) {
+  const p = await env.DB.prepare('SELECT * FROM plans WHERE id = ? AND user_id = ?').bind(id, user.id).first();
+  return p || fail(404, 'Plano não encontrado');
+}
+async function membership(env, communityId, userId) {
+  return env.DB.prepare('SELECT * FROM members WHERE community_id = ? AND user_id = ?').bind(communityId, userId).first();
+}
+async function requireMember(env, communityId, user) {
+  const m = await membership(env, communityId, user.id);
+  if (!m) fail(403, 'Você não participa desta comunidade');
+  return m;
+}
+async function joinCommunity(env, c, user, role = 'member') {
+  const t = now();
+  const stmts = [env.DB.prepare('INSERT OR IGNORE INTO members (community_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)').bind(c.id, user.id, role, t)];
+  if (c.plan_kind) {
+    const has = await env.DB.prepare('SELECT id FROM plans WHERE user_id = ? AND community_id = ?').bind(user.id, c.id).first();
+    if (!has) stmts.push(env.DB.prepare('INSERT INTO plans (id, user_id, kind, days, start, name, community_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(uid(), user.id, c.plan_kind, c.plan_days, c.plan_start, c.name, c.id, t));
+  }
+  await env.DB.batch(stmts);
+}
+async function deleteCommunity(env, id) {
+  const planIds = (await env.DB.prepare('SELECT id FROM plans WHERE community_id = ?').bind(id).all()).results.map(r => r.id);
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM comments WHERE post_id IN (SELECT id FROM posts WHERE community_id = ?)').bind(id),
+    env.DB.prepare('DELETE FROM posts WHERE community_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM members WHERE community_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM notifications WHERE community_id = ?').bind(id),
+    // os planos dos membros continuam como planos pessoais
+    env.DB.prepare('UPDATE plans SET community_id = NULL WHERE community_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM communities WHERE id = ?').bind(id),
+  ]);
+  return planIds;
+}
+
+/* ---------- rotas ---------- */
+const routes = [];
+const route = (method, pattern, handler, { auth = true } = {}) =>
+  routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), handler, auth });
+
+route('GET', '/config', async ({ env }) => json({ googleClientId: env.GOOGLE_CLIENT_ID || null, devLogin: env.DEV_LOGIN === '1' }), { auth: false });
+
+route('POST', '/auth/google', async ({ env, request, body }) => {
+  if (!env.GOOGLE_CLIENT_ID) fail(500, 'GOOGLE_CLIENT_ID não configurado');
+  const g = await verifyGoogleToken(body.credential, env.GOOGLE_CLIENT_ID);
+  let user = await env.DB.prepare('SELECT * FROM users WHERE google_sub = ?').bind(g.sub).first();
+  if (user) {
+    await env.DB.prepare('UPDATE users SET email = ?, name = ?, picture = ? WHERE id = ?').bind(g.email, g.name || g.email, g.picture || null, user.id).run();
+    user = { ...user, email: g.email, name: g.name || g.email, picture: g.picture || null };
+  } else {
+    user = { id: uid(), google_sub: g.sub, email: g.email, name: g.name || g.email, picture: g.picture || null, created_at: now() };
+    await env.DB.prepare('INSERT INTO users (id, google_sub, email, name, picture, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(user.id, user.google_sub, user.email, user.name, user.picture, user.created_at).run();
+  }
+  return json({ user: publicUser(user) }, 200, { 'set-cookie': await startSession(env, request, user.id) });
+}, { auth: false });
+
+// Login de teste (só quando DEV_LOGIN=1). Nunca ligue em produção.
+route('POST', '/auth/dev', async ({ env, request, body }) => {
+  if (env.DEV_LOGIN !== '1') fail(404, 'Não encontrado');
+  const name = str(body.name, 60, { required: true, name: 'Nome' });
+  const sub = 'dev:' + name.toLowerCase();
+  let user = await env.DB.prepare('SELECT * FROM users WHERE google_sub = ?').bind(sub).first();
+  if (!user) {
+    user = { id: uid(), google_sub: sub, email: `${name.toLowerCase().replace(/\W+/g, '.')}@teste.local`, name, picture: null, created_at: now() };
+    await env.DB.prepare('INSERT INTO users (id, google_sub, email, name, picture, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(user.id, user.google_sub, user.email, user.name, null, user.created_at).run();
+  }
+  return json({ user: publicUser(user) }, 200, { 'set-cookie': await startSession(env, request, user.id) });
+}, { auth: false });
+
+route('POST', '/auth/logout', async ({ env, request }) => {
+  const token = readCookie(request, 'sid');
+  if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256(token)).run();
+  return json({ ok: true }, 200, { 'set-cookie': 'sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
+}, { auth: false });
+
+route('GET', '/me', async ({ env, user }) => {
+  const [plans, verses, notes] = await Promise.all([
+    myPlans(env, user.id),
+    env.DB.prepare('SELECT id, book, chapter, verse, color, created_at FROM saved_verses WHERE user_id = ? ORDER BY created_at DESC').bind(user.id).all(),
+    env.DB.prepare('SELECT id, book, chapter, verse, verse_to, text, created_at, updated_at FROM notes WHERE user_id = ? ORDER BY updated_at DESC').bind(user.id).all(),
+  ]);
+  return json({ user: publicUser(user), plans, verses: verses.results, notes: notes.results });
+});
+
+route('DELETE', '/me', async ({ env, user }) => {
+  const owned = (await env.DB.prepare('SELECT id FROM communities WHERE owner_id = ?').bind(user.id).all()).results;
+  for (const c of owned) await deleteCommunity(env, c.id);
+  const u = user.id;
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM comments WHERE user_id = ?').bind(u),
+    env.DB.prepare('DELETE FROM comments WHERE post_id IN (SELECT id FROM posts WHERE user_id = ?)').bind(u),
+    env.DB.prepare('DELETE FROM posts WHERE user_id = ?').bind(u),
+    env.DB.prepare('DELETE FROM members WHERE user_id = ?').bind(u),
+    env.DB.prepare('DELETE FROM plan_days WHERE plan_id IN (SELECT id FROM plans WHERE user_id = ?)').bind(u),
+    env.DB.prepare('DELETE FROM plans WHERE user_id = ?').bind(u),
+    env.DB.prepare('DELETE FROM saved_verses WHERE user_id = ?').bind(u),
+    env.DB.prepare('DELETE FROM notes WHERE user_id = ?').bind(u),
+    env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u),
+    env.DB.prepare('DELETE FROM activity_days WHERE user_id = ?').bind(u),
+    env.DB.prepare('DELETE FROM votd_likes WHERE user_id = ?').bind(u),
+    env.DB.prepare('DELETE FROM notifications WHERE user_id = ? OR actor_id = ?').bind(u, u),
+    env.DB.prepare('DELETE FROM users WHERE id = ?').bind(u),
+  ]);
+  return json({ ok: true }, 200, { 'set-cookie': 'sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
+});
+
+/* planos */
+function planFields(body) {
+  return {
+    kind: kind(body.kind),
+    days: int(body.days, 1, 3650, 'duração'),
+    start: isoDate(body.start),
+    name: str(body.name, 60, { name: 'Nome' }),
+  };
+}
+route('POST', '/plans', async ({ env, user, body }) => {
+  const f = planFields(body);
+  const p = { id: uid(), ...f, created_at: now() };
+  await env.DB.prepare('INSERT INTO plans (id, user_id, kind, days, start, name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(p.id, user.id, p.kind, p.days, p.start, p.name, p.created_at).run();
+  return json({ id: p.id, kind: p.kind, days: p.days, start: p.start, name: p.name, communityId: null, createdAt: p.created_at, done: [] });
+});
+route('PATCH', '/plans/:id', async ({ env, user, body, params }) => {
+  const p = await ownPlan(env, user, params.id);
+  const start = body.start != null ? isoDate(body.start) : p.start;
+  const name = body.name != null ? str(body.name, 60, { name: 'Nome' }) : p.name;
+  await env.DB.prepare('UPDATE plans SET start = ?, name = ? WHERE id = ?').bind(start, name, p.id).run();
+  return json({ ok: true });
+});
+route('DELETE', '/plans/:id', async ({ env, user, params }) => {
+  const p = await ownPlan(env, user, params.id);
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM plan_days WHERE plan_id = ?').bind(p.id),
+    env.DB.prepare('DELETE FROM plans WHERE id = ?').bind(p.id),
+  ]);
+  return json({ ok: true });
+});
+route('PUT', '/plans/:id/days/:day', async ({ env, user, body, params }) => {
+  const p = await ownPlan(env, user, params.id);
+  const day = int(+params.day, 0, p.days - 1, 'dia');
+  if (body.done) await env.DB.prepare('INSERT OR IGNORE INTO plan_days (plan_id, day, done_at) VALUES (?, ?, ?)').bind(p.id, day, now()).run();
+  else await env.DB.prepare('DELETE FROM plan_days WHERE plan_id = ? AND day = ?').bind(p.id, day).run();
+  return json({ ok: true });
+});
+// Importa planos que estavam salvos só no aparelho (versão antiga do app)
+route('POST', '/import', async ({ env, user, body }) => {
+  if (!Array.isArray(body.plans) || body.plans.length > 50) fail(400, 'Dados inválidos');
+  const stmts = [];
+  for (const raw of body.plans) {
+    const f = planFields({ ...raw, kind: raw.kind || raw.order || 'canon', name: raw.name || '' });
+    const id = uid();
+    stmts.push(env.DB.prepare('INSERT INTO plans (id, user_id, kind, days, start, name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, user.id, f.kind, f.days, f.start, f.name, now()));
+    for (const k of Object.keys(raw.done || {}).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < f.days))
+      stmts.push(env.DB.prepare('INSERT OR IGNORE INTO plan_days (plan_id, day, done_at) VALUES (?, ?, ?)').bind(id, k, now()));
+  }
+  if (stmts.length) await env.DB.batch(stmts);
+  return json({ plans: await myPlans(env, user.id) });
+});
+
+/* versículos salvos e anotações */
+// Destacar versículos: { book, chapter, verses: [1,2,3], color }
+route('POST', '/verses', async ({ env, user, body }) => {
+  const b = book(body.book), c = int(body.chapter, 1, 150, 'capítulo'), col = color(body.color);
+  const list = Array.isArray(body.verses) ? body.verses : [body.verse];
+  if (!list.length || list.length > 200) fail(400, 'Versículos inválidos');
+  const t = now();
+  await env.DB.batch(list.map(v => env.DB.prepare(
+    `INSERT INTO saved_verses (id, user_id, book, chapter, verse, color, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (user_id, book, chapter, verse) DO UPDATE SET color = excluded.color`
+  ).bind(uid(), user.id, b, c, int(v, 1, 176, 'versículo'), col, t)));
+  const rows = (await env.DB.prepare(`SELECT id, book, chapter, verse, color, created_at FROM saved_verses WHERE user_id = ? AND book = ? AND chapter = ? AND verse IN (${list.map(() => '?').join(',')})`)
+    .bind(user.id, b, c, ...list).all()).results;
+  return json(rows);
+});
+route('POST', '/verses/remove', async ({ env, user, body }) => {
+  const b = book(body.book), c = int(body.chapter, 1, 150, 'capítulo');
+  const list = Array.isArray(body.verses) ? body.verses.map(v => int(v, 1, 176, 'versículo')) : [];
+  if (!list.length) fail(400, 'Versículos inválidos');
+  await env.DB.prepare(`DELETE FROM saved_verses WHERE user_id = ? AND book = ? AND chapter = ? AND verse IN (${list.map(() => '?').join(',')})`).bind(user.id, b, c, ...list).run();
+  return json({ ok: true });
+});
+route('DELETE', '/verses/:id', async ({ env, user, params }) => {
+  await env.DB.prepare('DELETE FROM saved_verses WHERE id = ? AND user_id = ?').bind(params.id, user.id).run();
+  return json({ ok: true });
+});
+route('POST', '/notes', async ({ env, user, body }) => {
+  const n = {
+    id: uid(), book: book(body.book), chapter: int(body.chapter, 1, 150, 'capítulo'), verse: int(body.verse, 1, 176, 'versículo'),
+    text: str(body.text, 5000, { required: true, name: 'Anotação' }), created_at: now(),
+  };
+  n.verse_to = body.verse_to ? int(body.verse_to, n.verse, 176, 'versículo') : null;
+  n.updated_at = n.created_at;
+  await env.DB.prepare('INSERT INTO notes (id, user_id, book, chapter, verse, verse_to, text, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(n.id, user.id, n.book, n.chapter, n.verse, n.verse_to, n.text, n.created_at, n.updated_at).run();
+  return json(n);
+});
+route('PATCH', '/notes/:id', async ({ env, user, body, params }) => {
+  const text = str(body.text, 5000, { required: true, name: 'Anotação' });
+  const r = await env.DB.prepare('UPDATE notes SET text = ?, updated_at = ? WHERE id = ? AND user_id = ?').bind(text, now(), params.id, user.id).run();
+  if (!r.meta.changes) fail(404, 'Anotação não encontrada');
+  return json({ ok: true });
+});
+route('DELETE', '/notes/:id', async ({ env, user, params }) => {
+  await env.DB.prepare('DELETE FROM notes WHERE id = ? AND user_id = ?').bind(params.id, user.id).run();
+  return json({ ok: true });
+});
+
+/* comunidades */
+route('GET', '/communities', async ({ env, user }) => {
+  const rows = (await env.DB.prepare(`
+    SELECT c.id, c.name, c.description, c.plan_kind, c.plan_days, c.plan_start, m.role,
+      (SELECT COUNT(*) FROM members WHERE community_id = c.id) AS member_count,
+      (SELECT MAX(created_at) FROM posts WHERE community_id = c.id) AS last_post
+    FROM members m JOIN communities c ON c.id = m.community_id
+    WHERE m.user_id = ? ORDER BY COALESCE(last_post, c.created_at) DESC`).bind(user.id).all()).results;
+  return json(rows);
+});
+route('POST', '/communities', async ({ env, user, body }) => {
+  const name = str(body.name, 60, { required: true, name: 'Nome' });
+  const description = str(body.description, 300, { name: 'Descrição' });
+  let plan = null;
+  if (body.plan) plan = { kind: kind(body.plan.kind), days: int(body.plan.days, 1, 3650, 'duração'), start: isoDate(body.plan.start) };
+  // limite simples contra abuso
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM communities WHERE owner_id = ?').bind(user.id).first();
+  if (count.n >= 20) fail(429, 'Limite de 20 comunidades por pessoa');
+  const c = { id: uid(), name, description, invite_code: inviteCode(), owner_id: user.id, plan_kind: plan?.kind || null, plan_days: plan?.days || null, plan_start: plan?.start || null, created_at: now() };
+  await env.DB.prepare('INSERT INTO communities (id, name, description, invite_code, owner_id, plan_kind, plan_days, plan_start, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(c.id, c.name, c.description, c.invite_code, c.owner_id, c.plan_kind, c.plan_days, c.plan_start, c.created_at).run();
+  await joinCommunity(env, c, user, 'owner');
+  return json({ id: c.id });
+});
+route('GET', '/invites/:code', async ({ env, params }) => {
+  const c = await env.DB.prepare('SELECT id, name, description, plan_kind, plan_days, (SELECT COUNT(*) FROM members WHERE community_id = communities.id) AS member_count FROM communities WHERE invite_code = ?')
+    .bind(String(params.code).toUpperCase()).first();
+  return c ? json(c) : fail(404, 'Convite inválido ou expirado');
+}, { auth: false });
+route('POST', '/communities/join', async ({ env, user, body }) => {
+  const code = str(body.code, 12, { required: true, name: 'Código' }).toUpperCase();
+  const c = await env.DB.prepare('SELECT * FROM communities WHERE invite_code = ?').bind(code).first();
+  if (!c) fail(404, 'Código não encontrado');
+  const already = await membership(env, c.id, user.id);
+  await joinCommunity(env, c, user);
+  if (!already && c.owner_id !== user.id) await notify(env, { to: c.owner_id, actor: user.id, type: 'join', community: c.id });
+  return json({ id: c.id });
+});
+route('GET', '/communities/:id', async ({ env, user, params, url }) => {
+  const me = await requireMember(env, params.id, user);
+  const c = await env.DB.prepare('SELECT * FROM communities WHERE id = ?').bind(params.id).first();
+  const today = Number(url.searchParams.get('today'));
+  const members = (await env.DB.prepare(`
+    SELECT u.id, u.name, u.picture, m.role, m.joined_at, p.id AS plan_id,
+      (SELECT COUNT(*) FROM plan_days d WHERE d.plan_id = p.id) AS done_count,
+      (SELECT COUNT(*) FROM plan_days d WHERE d.plan_id = p.id AND d.day = ?) AS done_today
+    FROM members m JOIN users u ON u.id = m.user_id
+    LEFT JOIN plans p ON p.user_id = m.user_id AND p.community_id = m.community_id
+    WHERE m.community_id = ? ORDER BY done_count DESC, u.name`).bind(Number.isInteger(today) ? today : -1, c.id).all()).results;
+  return json({
+    id: c.id, name: c.name, description: c.description, ownerId: c.owner_id, role: me.role,
+    inviteCode: c.invite_code,
+    plan: c.plan_kind ? { kind: c.plan_kind, days: c.plan_days, start: c.plan_start } : null,
+    members,
+  });
+});
+route('PATCH', '/communities/:id', async ({ env, user, body, params }) => {
+  const m = await requireMember(env, params.id, user);
+  if (m.role !== 'owner') fail(403, 'Só quem criou pode editar');
+  const name = str(body.name, 60, { required: true, name: 'Nome' });
+  const description = str(body.description, 300, { name: 'Descrição' });
+  await env.DB.prepare('UPDATE communities SET name = ?, description = ? WHERE id = ?').bind(name, description, params.id).run();
+  return json({ ok: true });
+});
+route('POST', '/communities/:id/code', async ({ env, user, params }) => {
+  const m = await requireMember(env, params.id, user);
+  if (m.role !== 'owner') fail(403, 'Só quem criou pode trocar o código');
+  const code = inviteCode();
+  await env.DB.prepare('UPDATE communities SET invite_code = ? WHERE id = ?').bind(code, params.id).run();
+  return json({ inviteCode: code });
+});
+route('POST', '/communities/:id/leave', async ({ env, user, params }) => {
+  const m = await requireMember(env, params.id, user);
+  if (m.role === 'owner') fail(400, 'Quem criou a comunidade não pode sair; exclua a comunidade');
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM members WHERE community_id = ? AND user_id = ?').bind(params.id, user.id),
+    env.DB.prepare('UPDATE plans SET community_id = NULL WHERE community_id = ? AND user_id = ?').bind(params.id, user.id),
+  ]);
+  return json({ ok: true });
+});
+route('DELETE', '/communities/:id/members/:uid', async ({ env, user, params }) => {
+  const m = await requireMember(env, params.id, user);
+  if (m.role !== 'owner') fail(403, 'Só quem criou pode remover membros');
+  if (params.uid === user.id) fail(400, 'Você não pode se remover');
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM members WHERE community_id = ? AND user_id = ?').bind(params.id, params.uid),
+    env.DB.prepare('UPDATE plans SET community_id = NULL WHERE community_id = ? AND user_id = ?').bind(params.id, params.uid),
+  ]);
+  return json({ ok: true });
+});
+route('DELETE', '/communities/:id', async ({ env, user, params }) => {
+  const m = await requireMember(env, params.id, user);
+  if (m.role !== 'owner') fail(403, 'Só quem criou pode excluir');
+  await deleteCommunity(env, params.id);
+  return json({ ok: true });
+});
+
+/* mural */
+route('GET', '/communities/:id/posts', async ({ env, user, params, url }) => {
+  await requireMember(env, params.id, user);
+  const before = Number(url.searchParams.get('before')) || 9e15;
+  const posts = (await env.DB.prepare(`
+    SELECT p.*, u.name AS author_name, u.picture AS author_picture
+    FROM posts p JOIN users u ON u.id = p.user_id
+    WHERE p.community_id = ? AND p.created_at < ? ORDER BY p.created_at DESC LIMIT 20`).bind(params.id, before).all()).results;
+  let comments = [];
+  if (posts.length) {
+    const ids = posts.map(p => p.id);
+    comments = (await env.DB.prepare(`
+      SELECT c.*, u.name AS author_name, u.picture AS author_picture FROM comments c JOIN users u ON u.id = c.user_id
+      WHERE c.post_id IN (${ids.map(() => '?').join(',')}) ORDER BY c.created_at`).bind(...ids).all()).results;
+  }
+  return json(posts.map(p => ({ ...p, comments: comments.filter(c => c.post_id === p.id) })));
+});
+route('POST', '/communities/:id/posts', async ({ env, user, body, params }) => {
+  await requireMember(env, params.id, user);
+  const text = str(body.text, 3000, { name: 'Mensagem' });
+  let v = null;
+  if (body.verse) {
+    v = {
+      book: book(body.verse.book), chapter: int(body.verse.chapter, 1, 150, 'capítulo'),
+      from: int(body.verse.from, 1, 176, 'versículo'), to: int(body.verse.to ?? body.verse.from, 1, 176, 'versículo'),
+      text: str(body.verse.text, 4000, { required: true, name: 'Texto do versículo' }),
+    };
+  }
+  if (!text && !v) fail(400, 'Escreva uma mensagem');
+  const p = { id: uid(), created_at: now() };
+  await env.DB.prepare('INSERT INTO posts (id, community_id, user_id, text, verse_book, verse_chapter, verse_from, verse_to, verse_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(p.id, params.id, user.id, text, v?.book ?? null, v?.chapter ?? null, v?.from ?? null, v?.to ?? null, v?.text ?? null, p.created_at).run();
+  return json({ id: p.id });
+});
+async function postWithRole(env, user, postId) {
+  const p = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(postId).first();
+  if (!p) fail(404, 'Publicação não encontrada');
+  const m = await requireMember(env, p.community_id, user);
+  return { p, m };
+}
+route('DELETE', '/posts/:id', async ({ env, user, params }) => {
+  const { p, m } = await postWithRole(env, user, params.id);
+  if (p.user_id !== user.id && m.role !== 'owner') fail(403, 'Sem permissão');
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM comments WHERE post_id = ?').bind(p.id),
+    env.DB.prepare('DELETE FROM notifications WHERE post_id = ?').bind(p.id),
+    env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(p.id),
+  ]);
+  return json({ ok: true });
+});
+route('POST', '/posts/:id/comments', async ({ env, user, body, params }) => {
+  const { p } = await postWithRole(env, user, params.id);
+  const text = str(body.text, 1000, { required: true, name: 'Comentário' });
+  const c = { id: uid(), created_at: now() };
+  await env.DB.prepare('INSERT INTO comments (id, post_id, user_id, text, created_at) VALUES (?, ?, ?, ?, ?)').bind(c.id, p.id, user.id, text, c.created_at).run();
+  if (p.user_id !== user.id) await notify(env, { to: p.user_id, actor: user.id, type: 'comment', community: p.community_id, post: p.id, text: text.slice(0, 140) });
+  return json({ id: c.id, post_id: p.id, user_id: user.id, text, created_at: c.created_at, author_name: user.name, author_picture: user.picture });
+});
+route('DELETE', '/comments/:id', async ({ env, user, params }) => {
+  const c = await env.DB.prepare('SELECT * FROM comments WHERE id = ?').bind(params.id).first();
+  if (!c) fail(404, 'Comentário não encontrado');
+  const { m } = await postWithRole(env, user, c.post_id);
+  if (c.user_id !== user.id && m.role !== 'owner') fail(403, 'Sem permissão');
+  await env.DB.prepare('DELETE FROM comments WHERE id = ?').bind(c.id).run();
+  return json({ ok: true });
+});
+
+/* ---------- notificações ---------- */
+async function notify(env, { to, actor, type, community = null, post = null, text = null }) {
+  await env.DB.prepare('INSERT INTO notifications (id, user_id, actor_id, type, community_id, post_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(uid(), to, actor, type, community, post, text, now()).run();
+}
+route('GET', '/notifications', async ({ env, user }) => {
+  const rows = (await env.DB.prepare(`
+    SELECT n.*, u.name AS actor_name, u.picture AS actor_picture, c.name AS community_name
+    FROM notifications n JOIN users u ON u.id = n.actor_id LEFT JOIN communities c ON c.id = n.community_id
+    WHERE n.user_id = ? ORDER BY n.created_at DESC LIMIT 50`).bind(user.id).all()).results;
+  return json(rows);
+});
+route('POST', '/notifications/read', async ({ env, user }) => {
+  await env.DB.prepare('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL').bind(now(), user.id).run();
+  return json({ ok: true });
+});
+const ENCOURAGE = ['🙏 Estou orando por você!', '💪 Continue firme na leitura!', '❤️ Deus abençoe seu dia!', '🔥 Que bom ver você lendo a Palavra!', '🤝 Vamos juntos até o fim do plano!'];
+route('GET', '/encouragements', async () => json(ENCOURAGE), { auth: false });
+route('POST', '/communities/:id/encourage/:uid', async ({ env, user, body, params }) => {
+  await requireMember(env, params.id, user);
+  if (params.uid === user.id) fail(400, 'Escolha outra pessoa');
+  if (!(await membership(env, params.id, params.uid))) fail(404, 'Membro não encontrado');
+  const msg = ENCOURAGE[int(body.message, 0, ENCOURAGE.length - 1, 'mensagem')];
+  const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM notifications WHERE actor_id = ? AND user_id = ? AND type = 'encourage' AND created_at > ?")
+    .bind(user.id, params.uid, now() - 3600000).first();
+  if (recent.n >= 3) fail(429, 'Você já encorajou essa pessoa várias vezes na última hora');
+  await notify(env, { to: params.uid, actor: user.id, type: 'encourage', community: params.id, text: msg });
+  return json({ ok: true });
+});
+
+/* ---------- atividade, estatísticas, versículo do dia ---------- */
+function streaks(days, today) {
+  // days: lista ordenada AAAA-MM-DD
+  const t = d => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 86400000;
+  let best = 0, run = 0, prev = null;
+  for (const d of days) { const x = t(d); run = prev !== null && x === prev + 1 ? run + 1 : 1; best = Math.max(best, run); prev = x; }
+  const last = days.length ? t(days[days.length - 1]) : null;
+  const current = last !== null && t(today) - last <= 1 ? run : 0;
+  return { current, best };
+}
+route('POST', '/activity', async ({ env, user, body }) => {
+  const day = isoDate(body.date);
+  await env.DB.prepare('INSERT OR IGNORE INTO activity_days (user_id, day) VALUES (?, ?)').bind(user.id, day).run();
+  return json({ ok: true });
+});
+route('GET', '/stats', async ({ env, user, url }) => {
+  const today = isoDate(url.searchParams.get('today') || '');
+  const days = (await env.DB.prepare('SELECT day FROM activity_days WHERE user_id = ? ORDER BY day').bind(user.id).all()).results.map(r => r.day);
+  const { current, best } = streaks(days, today);
+  const q = (sql, ...b) => env.DB.prepare(sql).bind(...b).first().then(r => r.n);
+  const [encouragements, communities, posts] = await Promise.all([
+    q("SELECT COUNT(*) AS n FROM notifications WHERE actor_id = ? AND type = 'encourage'", user.id),
+    q('SELECT COUNT(*) AS n FROM members WHERE user_id = ?', user.id),
+    q('SELECT COUNT(*) AS n FROM posts WHERE user_id = ? AND verse_book IS NOT NULL', user.id),
+  ]);
+  return json({
+    streak: current, bestStreak: best,
+    daysThisYear: days.filter(d => d.startsWith(today.slice(0, 4))).length,
+    yearDays: days.filter(d => d.startsWith(today.slice(0, 4))),
+    encouragements, communities, sharedVerses: posts,
+  });
+});
+route('GET', '/votd/:day', async ({ env, user, params }) => {
+  const day = isoDate(params.day);
+  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM votd_likes WHERE day = ?').bind(day).first();
+  const mine = await env.DB.prepare('SELECT 1 AS x FROM votd_likes WHERE day = ? AND user_id = ?').bind(day, user.id).first();
+  return json({ likes: n.n, liked: !!mine });
+});
+route('POST', '/votd/:day/like', async ({ env, user, params, body }) => {
+  const day = isoDate(params.day);
+  if (body.liked) await env.DB.prepare('INSERT OR IGNORE INTO votd_likes (day, user_id) VALUES (?, ?)').bind(day, user.id).run();
+  else await env.DB.prepare('DELETE FROM votd_likes WHERE day = ? AND user_id = ?').bind(day, user.id).run();
+  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM votd_likes WHERE day = ?').bind(day).first();
+  return json({ likes: n.n, liked: !!body.liked });
+});
+
+/* ---------- feed: publicações de todas as minhas comunidades ---------- */
+route('GET', '/feed', async ({ env, user, url }) => {
+  const before = Number(url.searchParams.get('before')) || 9e15;
+  const posts = (await env.DB.prepare(`
+    SELECT p.*, u.name AS author_name, u.picture AS author_picture, c.name AS community_name, m.role AS my_role
+    FROM posts p JOIN members m ON m.community_id = p.community_id AND m.user_id = ?
+    JOIN users u ON u.id = p.user_id JOIN communities c ON c.id = p.community_id
+    WHERE p.created_at < ? ORDER BY p.created_at DESC LIMIT 20`).bind(user.id, before).all()).results;
+  let comments = [];
+  if (posts.length) {
+    const ids = posts.map(p => p.id);
+    comments = (await env.DB.prepare(`SELECT c.*, u.name AS author_name, u.picture AS author_picture FROM comments c JOIN users u ON u.id = c.user_id
+      WHERE c.post_id IN (${ids.map(() => '?').join(',')}) ORDER BY c.created_at`).bind(...ids).all()).results;
+  }
+  return json(posts.map(p => ({ ...p, comments: comments.filter(c => c.post_id === p.id) })));
+});
+
+/* ---------- entrada ---------- */
+export async function onRequest({ request, env }) {
+  try {
+    if (!env.DB) fail(500, 'Banco D1 não configurado (binding DB)');
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/^\/api/, '').replace(/\/$/, '') || '/';
+    const method = request.method;
+    // Proteção contra requisições de outros sites: mutações precisam do cabeçalho do app
+    if (method !== 'GET' && request.headers.get('x-app') !== 'biblia') fail(403, 'Requisição recusada');
+    for (const r of routes) {
+      if (r.method !== method) continue;
+      const m = r.re.exec(path);
+      if (!m) continue;
+      const user = await currentUser(env, request);
+      if (r.auth && !user) fail(401, 'Faça login para continuar');
+      let body = {};
+      if (method !== 'GET' && method !== 'DELETE') {
+        const text = await request.text();
+        if (text.length > 20000) fail(413, 'Conteúdo muito grande');
+        try { body = text ? JSON.parse(text) : {}; } catch { fail(400, 'JSON inválido'); }
+        if (typeof body !== 'object' || body === null) fail(400, 'JSON inválido');
+      }
+      return await r.handler({ request, env, url, user, body, params: m.groups || {} });
+    }
+    fail(404, 'Não encontrado');
+  } catch (e) {
+    if (e instanceof HttpError) return json({ error: e.message }, e.status);
+    console.error(e);
+    return json({ error: 'Erro no servidor' }, 500);
+  }
+}
