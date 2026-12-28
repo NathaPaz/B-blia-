@@ -8,6 +8,7 @@ import { viewBible, viewChapters, viewChapter } from './views-bible.js';
 import { viewGroups, viewCommunity, viewNewCommunity, viewInvite } from './views-community.js';
 import { viewYou, viewMilestones, viewSettings } from './views-you.js';
 import { ribbonHTML } from './path.js';
+import { shouldGate, viewInstall } from './install.js';
 
 const OLD_KEY = 'biblia-planos-v1'; // versão antiga (planos só no aparelho)
 
@@ -97,6 +98,8 @@ async function boot() {
 }
 export async function render(keepScroll) {
   const y = scrollY;
+  // Pelo navegador o app não abre: mostra como instalar (prévia em #/instalar)
+  if (location.hash === '#/instalar' || shouldGate()) { await getBooks(); viewInstall({ preview: !shouldGate() }); return; }
   if (!booted) await boot();
   $view.onclick = null; $view.onsubmit = null;
   if (!S.me) { await viewLogin(); return; }

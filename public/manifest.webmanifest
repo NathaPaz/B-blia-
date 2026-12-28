@@ -3,6 +3,7 @@
   "short_name": "Bíblia",
   "description": "Leia a Bíblia inteira com planos de 3 meses, 6 meses, 1 ano, 2 anos ou em ordem cronológica.",
   "lang": "pt-BR",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

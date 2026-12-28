@@ -149,6 +149,7 @@ export async function viewSettings() {
     <div class="settings">
       <a href="#/notificacoes">${ICON.bell}<span class="grow">Notificações</span>${ICON.chevron}</a>
       <a href="#/grupos">${ICON.people}<span class="grow">Meus grupos</span>${ICON.chevron}</a>
+      <a href="#/instalar">${ICON.share}<span class="grow">Como instalar em outro aparelho</span>${ICON.chevron}</a>
       <div class="field"><span>Aparência</span><div class="seg-mini">${[['light', 'Dia'], ['dark', 'Noite'], ['auto', 'Automático']].map(([k, l]) => `<button data-t="${k}" aria-pressed="${prefs.theme === k}">${l}</button>`).join('')}</div></div>
       <div class="field"><span>Tamanho da letra</span><div class="stepper"><button data-f="-1" aria-label="Diminuir">A−</button><b id="fsz">${prefs.fontSize}</b><button data-f="1" aria-label="Aumentar">A+</button></div></div>
       <div class="field"><label for="rtime">Lembrete diário</label><input type="time" id="rtime" value="${prefs.reminder}"></div>

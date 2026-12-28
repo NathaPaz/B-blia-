@@ -41,6 +41,17 @@ A barra de navegação tem **Hoje · Bíblia · Ler · Grupos · Eu**. O botão 
 - Cores: fundo linho `#F5F6F1`, texto em tinta `#1D2433`, ações em oliva `#5D6B2E`, links em lápis-lazúli `#2C4A86` e açafrão `#D99A1E` para a perseverança e as marcações. O modo Noite usa azul-noite.
 - Fontes: **Literata** no texto e nos títulos, **IBM Plex Sans** nos botões e menus. As duas ficam dentro do app, em `public/fonts` (licença SIL OFL), e funcionam sem internet.
 
+## Só como app (instalado)
+
+Quem abre o endereço pelo navegador **não usa o app no site**: vê a tela **Instale o app Bíblia**, com as instruções do próprio aparelho.
+- **iPhone e iPad:** Compartilhar → Adicionar à Tela de Início. Se o link foi aberto dentro do WhatsApp ou do Instagram, a tela pede para abrir no Safari antes.
+- **Android:** o botão **Instalar o app** (no Chrome), ou os passos pelo menu do Chrome, do Samsung Internet ou do Firefox. Se o link foi aberto dentro de outro app, a tela pede para abrir no Chrome antes.
+- **Computador:** mostra um QR code para abrir no celular.
+
+Se a pessoa chegou por um **convite de grupo**, a tela mostra o código para ela usar depois de instalar.
+
+Depois de instalado, o app abre normalmente, em tela cheia. As exceções são os testes no computador (`localhost`) e a prévia, que abre pelo endereço `#/instalar`. Dentro do app, essa prévia fica em **Eu → Ajustes → Como instalar em outro aparelho**. O código fica em `public/js/install.js`.
+
 ## Estrutura
 
 ```
