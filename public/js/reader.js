@@ -3,6 +3,7 @@ import {
   S, api, fail, toast, esc, sheet, ask, persist, getBook, bookIdx, verseText, verseRef, highlightOf, notesFor,
   HL, HL_NAMES, ICON, shareOrCopy, download, timeAgo, prefs, savePrefs, applyTheme,
 } from './core.js';
+import { sendToNote } from './notes.js';
 
 /* ---------- texto ---------- */
 export async function renderChapters(list) {
@@ -82,7 +83,8 @@ function showBar() {
     <div class="swatches">${Object.entries(HL).map(([k, c]) => `<button class="swatch" style="background:${c}" data-color="${k}" aria-label="Marcar em ${HL_NAMES[k]}"></button>`).join('')}
       ${anyHl ? `<button class="swatch none" data-color="" aria-label="Remover marcação">${ICON.close}</button>` : ''}</div>
     <div class="sel-actions">
-      <button data-act="note">${ICON.note}<span>Anotar</span></button>
+      <button data-act="doc">${ICON.pen}<span>Nota</span></button>
+      <button data-act="note">${ICON.note}<span>Diário</span></button>
       <button data-act="community">${ICON.people}<span>Grupo</span></button>
       <button data-act="image">${ICON.image}<span>Imagem</span></button>
       <button data-act="copy">${ICON.copy}<span>Copiar</span></button>
@@ -114,7 +116,8 @@ function showBar() {
     const text = await verseText(book, chapter, verses);
     const ref = verseRef(book, chapter, verses);
     clearSelection();
-    if (act === 'note') noteSheet(book, chapter, verses[0], verses[verses.length - 1], null);
+    if (act === 'doc') sendToNote(book, chapter, verses);
+    else if (act === 'note') noteSheet(book, chapter, verses[0], verses[verses.length - 1], null);
     else if (act === 'community') shareToCommunity(book, chapter, verses, text);
     else if (act === 'image') imageSheet(text, ref);
     else if (act === 'copy') shareOrCopy(`“${text}” — ${ref} (BLIVRE)`);

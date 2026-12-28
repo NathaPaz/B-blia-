@@ -29,6 +29,11 @@ A barra de navegação tem **Hoje · Bíblia · Ler · Grupos · Eu**. O botão 
   - Encorajar;
   - convite por código ou link;
   - moderação feita por quem criou o grupo.
+- **Notas (como as do iPhone):** a primeira linha vira o título, e o texto salva sozinho enquanto você escreve. Os versículos entram recolhidos (por exemplo, "Lucas 5:1–3") e abrem o texto quando você toca. Para colocar um versículo, use **Versículo** dentro da nota, ou selecione o versículo na leitura e toque em **Nota**.
+  - **Pessoais**, em **Eu → Notas**.
+  - **Do grupo**, na aba **Notas** do grupo: todos os membros veem e editam. Se duas pessoas editam ao mesmo tempo, o app avisa e pergunta qual versão manter. Quem criou a nota, ou quem criou o grupo, pode apagá-la.
+  - **Formatação:** o botão **Aa** abre Título, Subtítulo, Cabeçalho, Corpo e Citação; negrito, itálico, sublinhado e tachado; listas com marcadores, numeradas e de tarefas (toque na bolinha para marcar como feita); 8 cores de texto, 4 cores de marca-texto e linha divisória. A barra fica logo acima do teclado, com desfazer e refazer. O texto é guardado como HTML simples, e o servidor só aceita essa lista de formatos (o resto é descartado).
+  - Uma nota que ficou vazia é descartada sozinha. Pelo menu ⋯ dá para copiar a nota com os versículos escritos por extenso.
 - **Eu:**
   - **Diário**: um mapa do ano com os dias em que você abriu o app, mais as marcações, anotações e leituras em ordem de data;
   - **Marcos**: 15 conquistas do caminho;
@@ -62,6 +67,7 @@ public/                 site (o que o navegador baixa)
   js/plans.js            planos (Bíblia toda, cronológico, temas) e versículo do dia
   js/reader.js           leitor, destaques, anotações, imagem do versículo
   js/path.js             a faixa dos 66 livros (o caminho)
+  js/notes.js            notas pessoais e do grupo (editor, versículos recolhidos)
   js/views-*.js          telas (Hoje, Planos, Bíblia, Grupos, Eu)
   fonts/                 Literata e IBM Plex Sans (SIL OFL)
   data/                 texto bíblico (Bíblia Livre) + índice dos livros
@@ -107,8 +113,8 @@ Abra http://localhost:8788 e crie uma conta. Para testar com duas pessoas, use d
 ## Mudanças comuns
 
 - **Planos:** edite `CATALOG` em `public/js/plans.js`. Os temas ficam em `TOPICS`, a ordem cronológica em `CHRONO` e a lista do versículo do dia em `VOTD`, todos no mesmo arquivo.
-- **Mensagens de encorajamento:** edite `ENCOURAGE` em `functions/api/[[path]].js`.
-- **Limites:** uma pessoa pode criar até 20 comunidades. Uma publicação tem até 3.000 caracteres, um comentário até 1.000 e uma anotação até 5.000. Para mudar, edite `functions/api/[[path]].js`.
+- **Mensagens de encorajamento:** edite `ENCOURAGE` em `src/api.js`.
+- **Limites:** uma pessoa pode criar até 20 comunidades. Uma publicação tem até 3.000 caracteres, um comentário até 1.000 e uma anotação até 5.000. Para mudar, edite `src/api.js`.
 
 ## Texto bíblico
 

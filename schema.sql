@@ -147,3 +147,18 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_notif_actor ON notifications(actor_id, type);
+
+-- Notas (estilo bloco de notas): pessoais (community_id nulo) ou do grupo (todos os membros editam)
+-- body: texto simples; versículos ficam como [[v:LUK.5.1-3]]
+CREATE TABLE IF NOT EXISTS docs (
+  id            TEXT PRIMARY KEY,
+  owner_id      TEXT NOT NULL,      -- quem criou
+  community_id  TEXT,
+  title         TEXT NOT NULL DEFAULT '',
+  body          TEXT NOT NULL DEFAULT '',
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL,
+  updated_by    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_docs_owner ON docs(owner_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_docs_community ON docs(community_id, updated_at);

@@ -6,6 +6,7 @@ import {
 } from './core.js';
 import { planConfigForm, bindPlanConfig } from './views-plans.js';
 import { ribbonHTML, planCover } from './path.js';
+import { notesListHTML, newNote } from './notes.js';
 
 const range = (a, b) => { const r = []; for (let v = a; v <= (b || a); v++) r.push(v); return r; };
 const mark = (id, name, size = 46) => `<span class="group-mark" style="background:${markColor(id)};width:${size}px;height:${size}px">${esc(name.trim()[0]?.toUpperCase() || '?')}</span>`;
@@ -131,7 +132,8 @@ export function viewNewCommunity() {
 /* ---------- página do grupo ---------- */
 let comTab = 'mural';
 export async function viewCommunity(id) {
-  comTab = 'mural';
+  comTab = sessionStorage.getItem('comTab:' + id) || 'mural';
+  sessionStorage.removeItem('comTab:' + id);
   setHeader('Grupo', '#/grupos'); setTab('groups');
   $view.innerHTML = '<div class="loading">Carregando…</div>';
   const myPlan = S.me.plans.find(p => p.communityId === id);
@@ -143,6 +145,8 @@ export async function viewCommunity(id) {
   setHeader(c.name, '#/grupos');
   const owner = c.role === 'owner';
   const inviteLink = `${appUrl()}#/convite/${c.inviteCode}`;
+  let docs = null;
+  api('GET', `/communities/${id}/docs`).then(r => { docs = r; if (location.hash === `#/comunidade/${id}`) { const box = document.getElementById('groupNotes'); if (box) box.innerHTML = notesListHTML(docs, { showGroup: false, empty: '<p class="muted">Nenhuma nota ainda.</p>' }); } }).catch(() => {});
   const draw = () => {
     let planBlock = '';
     if (c.plan) {
@@ -177,6 +181,7 @@ export async function viewCommunity(id) {
       <div class="tabs" role="tablist">
         <button role="tab" aria-selected="${comTab === 'mural'}" data-tab="mural">Mural</button>
         <button role="tab" aria-selected="${comTab === 'caminho'}" data-tab="caminho">${c.plan ? 'Leitura' : 'Pessoas'}</button>
+        <button role="tab" aria-selected="${comTab === 'notas'}" data-tab="notas">Notas</button>
         <button role="tab" aria-selected="${comTab === 'convite'}" data-tab="convite">Convidar</button>
       </div>
       <div ${comTab === 'mural' ? '' : 'hidden'}>
@@ -187,6 +192,11 @@ export async function viewCommunity(id) {
       </div>
       <div ${comTab === 'caminho' ? '' : 'hidden'}>${planBlock}
         <h2 class="sec">${c.members.length} ${c.members.length === 1 ? 'pessoa' : 'pessoas'}</h2><ul class="members">${members}</ul></div>
+      <div ${comTab === 'notas' ? '' : 'hidden'}>
+        <p class="muted small" style="margin:0 0 12px">Notas que todo o grupo vê e pode editar: estudos, esboços, pedidos de oração. Para colocar um versículo, toque nele na leitura e escolha <b>Nota</b>.</p>
+        <button class="btn primary" id="newGroupNote">Nova nota do grupo</button>
+        <div id="groupNotes" style="margin-top:14px">${docs ? notesListHTML(docs, { showGroup: false, empty: '<p class="muted">Nenhuma nota ainda.</p>' }) : '<p class="muted small">Carregando…</p>'}</div>
+      </div>
       <div ${comTab === 'convite' ? '' : 'hidden'}>
         <div class="invite-box"><p class="muted" style="margin:0">Código do grupo</p><p class="invite-code">${esc(c.inviteCode)}</p>
           <p class="muted small">Quem tiver o código ou o link entra no grupo.</p>
@@ -197,6 +207,7 @@ export async function viewCommunity(id) {
         : '<button class="btn secondary danger" id="leaveCom" style="margin-top:18px">Sair do grupo</button>'}
       </div>`;
     $view.querySelectorAll('[data-tab]').forEach(b => (b.onclick = () => { comTab = b.dataset.tab; draw(); }));
+    document.getElementById('newGroupNote').onclick = () => newNote(id);
     document.getElementById('composer').onsubmit = async e => {
       e.preventDefault();
       const text = document.getElementById('postText').value.trim();

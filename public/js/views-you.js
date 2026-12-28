@@ -7,6 +7,7 @@ import {
 import { loadStats } from './views-home.js';
 import { noteSheet, imageSheet, shareToCommunity } from './reader.js';
 import { chaptersRead } from './path.js';
+import { notesPage } from './notes.js';
 
 function head(tab) {
   const u = S.me.user;
@@ -19,6 +20,7 @@ function head(tab) {
     </div>
     <div class="tabs" role="tablist">
       <a role="tab" href="#/eu" aria-selected="${tab === 'diario'}">Diário</a>
+      <a role="tab" href="#/eu/notas" aria-selected="${tab === 'notas'}">Notas</a>
       <a role="tab" href="#/eu/marcos" aria-selected="${tab === 'marcos'}">Marcos</a>
       <a role="tab" href="#/eu/ajustes" aria-selected="${tab === 'ajustes'}">Ajustes</a>
     </div>`;
@@ -221,4 +223,10 @@ function makeICS(plan) {
     'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Hora da leitura bíblica', 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
   download('lembrete-leitura-biblica.ics', ics, 'text/calendar');
   toast('Abra o arquivo para adicionar ao calendário');
+}
+
+export async function viewNotesTab() {
+  setHeader(null); setTab('you');
+  if (!S.stats) await loadStats();
+  await notesPage($view, head('notas'));
 }

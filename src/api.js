@@ -151,6 +151,7 @@ async function deleteCommunity(env, id) {
     env.DB.prepare('DELETE FROM posts WHERE community_id = ?').bind(id),
     env.DB.prepare('DELETE FROM members WHERE community_id = ?').bind(id),
     env.DB.prepare('DELETE FROM notifications WHERE community_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM docs WHERE community_id = ?').bind(id),
     // os planos dos membros continuam como planos pessoais
     env.DB.prepare('UPDATE plans SET community_id = NULL WHERE community_id = ?').bind(id),
     env.DB.prepare('DELETE FROM communities WHERE id = ?').bind(id),
@@ -240,6 +241,7 @@ route('DELETE', '/me', async ({ env, user }) => {
     env.DB.prepare('DELETE FROM plans WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM saved_verses WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM notes WHERE user_id = ?').bind(u),
+    env.DB.prepare('DELETE FROM docs WHERE owner_id = ? AND community_id IS NULL').bind(u),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM activity_days WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM votd_likes WHERE user_id = ?').bind(u),
@@ -609,6 +611,129 @@ route('GET', '/feed', async ({ env, user, url }) => {
   return json(posts.map(p => ({ ...p, comments: comments.filter(c => c.post_id === p.id) })));
 });
 
+/* ---------- notas (pessoais e do grupo) ---------- */
+const VTOKEN = /\[\[v:([1-3A-Z]{3})\.(\d{1,3})\.(\d{1,3})(?:-(\d{1,3}))?\]\]/g;
+// Formatação permitida nas notas (a mesma lista existe em public/js/notes.js)
+const NOTE_TAGS = new Set(['div', 'p', 'br', 'h1', 'h2', 'h3', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'ul', 'ol', 'li', 'blockquote', 'hr', 'span', 'mark']);
+const NOTE_DROP = new Set(['script', 'style', 'iframe', 'object', 'embed', 'svg', 'math', 'template', 'noscript', 'form', 'input', 'textarea', 'select', 'button', 'link', 'meta', 'img', 'video', 'audio', 'canvas', 'base', 'frame', 'frameset']);
+const NOTE_CLASS = c => /^c-(olive|lapis|rose|ochre|teal|purple|gray)$/.test(c) || /^m-(yellow|green|blue|pink)$/.test(c) || c === 'tarefas';
+const REF_RE = /^([1-3A-Z]{3})\.(\d{1,3})\.(\d{1,3})(?:-(\d{1,3}))?$/;
+async function sanitizeHTML(html) {
+  const rw = new HTMLRewriter()
+    .on('*', {
+      element(e) {
+        const t = e.tagName;
+        if (NOTE_DROP.has(t)) { e.remove(); return; }
+        if (!NOTE_TAGS.has(t)) { e.removeAndKeepContent(); return; }
+        for (const [n, v] of [...e.attributes]) {
+          if (n === 'class') { const ok = v.split(/\s+/).filter(NOTE_CLASS); ok.length ? e.setAttribute('class', ok.join(' ')) : e.removeAttribute('class'); }
+          else if (n === 'data-v' && t === 'div' && REF_RE.test(v)) { /* versículo */ }
+          else if (n === 'data-done' && t === 'li' && v === '1') { /* tarefa feita */ }
+          else e.removeAttribute(n);
+        }
+      },
+      comments(c) { c.remove(); },
+    })
+    .onDocument({ comments(c) { c.remove(); }, doctype() {} });
+  return rw.transform(new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } })).text();
+}
+const unescapeHTML = s => s.replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+function noteText(body) {
+  if (!body.trim().startsWith('<')) // formato antigo: texto com [[v:...]]
+    return body.replace(VTOKEN, (_, b, c, v1, v2) => `📖 ${b} ${c}:${v1}${v2 ? '-' + v2 : ''}`);
+  return unescapeHTML(body
+    .replace(/<div data-v="([^"]+)"><\/div>/g, (_, r) => { const m = r.match(REF_RE); return m ? `\n📖 ${m[1]} ${m[2]}:${m[3]}${m[4] ? '-' + m[4] : ''}\n` : ''; })
+    .replace(/<(br|hr)[^>]*>|<\/(div|p|h1|h2|h3|li|blockquote)>/gi, '\n')
+    .replace(/<[^>]+>/g, ''));
+}
+// título = primeira linha com texto; prévia = o que vem depois
+function docMeta(body) {
+  const lines = noteText(body).split('\n').map(l => l.trim()).filter(Boolean);
+  return { title: (lines[0] || '').slice(0, 120), preview: lines.slice(1).join(' ').slice(0, 160) };
+}
+async function cleanBody(v) {
+  const body = str(v, 200000, { name: 'Nota' }).replace(/\r/g, '');
+  if (body.startsWith('<')) return sanitizeHTML(body);
+  for (const m of body.matchAll(VTOKEN)) book(m[1]);
+  return body;
+}
+async function docAccess(env, user, id) {
+  const d = await env.DB.prepare('SELECT * FROM docs WHERE id = ?').bind(id).first();
+  if (!d) fail(404, 'Nota não encontrada');
+  if (d.community_id) {
+    const m = await membership(env, d.community_id, user.id);
+    if (!m) fail(403, 'Esta nota é de um grupo do qual você não participa');
+    return { d, m };
+  }
+  if (d.owner_id !== user.id) fail(404, 'Nota não encontrada');
+  return { d, m: null };
+}
+const docList = rows => rows.map(r => ({ id: r.id, title: r.title, preview: docMeta(r.body).preview, communityId: r.community_id, communityName: r.community_name || null,
+  updatedAt: r.updated_at, updatedBy: r.updated_by_name || null, ownerId: r.owner_id }));
+route('GET', '/docs', async ({ env, user }) => {
+  const rows = (await env.DB.prepare(`
+    SELECT d.*, c.name AS community_name, u.name AS updated_by_name FROM docs d
+    LEFT JOIN communities c ON c.id = d.community_id LEFT JOIN users u ON u.id = d.updated_by
+    WHERE (d.community_id IS NULL AND d.owner_id = ?) OR d.community_id IN (SELECT community_id FROM members WHERE user_id = ?)
+    ORDER BY d.updated_at DESC LIMIT 300`).bind(user.id, user.id).all()).results;
+  return json(docList(rows));
+});
+route('GET', '/communities/:id/docs', async ({ env, user, params }) => {
+  await requireMember(env, params.id, user);
+  const rows = (await env.DB.prepare(`SELECT d.*, u.name AS updated_by_name FROM docs d LEFT JOIN users u ON u.id = d.updated_by
+    WHERE d.community_id = ? ORDER BY d.updated_at DESC LIMIT 300`).bind(params.id).all()).results;
+  return json(docList(rows));
+});
+route('POST', '/docs', async ({ env, user, body }) => {
+  const cid = body.communityId || null;
+  if (cid) await requireMember(env, cid, user);
+  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM docs WHERE owner_id = ?').bind(user.id).first();
+  if (n.n >= 1000) fail(429, 'Limite de 1.000 notas por pessoa');
+  const text = await cleanBody(body.body || '');
+  const d = { id: uid(), t: now() };
+  await env.DB.prepare('INSERT INTO docs (id, owner_id, community_id, title, body, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(d.id, user.id, cid, docMeta(text).title, text, d.t, d.t, user.id).run();
+  return json({ id: d.id, updatedAt: d.t });
+});
+route('GET', '/docs/:id', async ({ env, user, params }) => {
+  const { d, m } = await docAccess(env, user, params.id);
+  const by = await env.DB.prepare('SELECT name FROM users WHERE id = ?').bind(d.updated_by).first();
+  const c = d.community_id ? await env.DB.prepare('SELECT name FROM communities WHERE id = ?').bind(d.community_id).first() : null;
+  return json({ id: d.id, body: d.body, title: d.title, communityId: d.community_id, communityName: c?.name || null,
+    updatedAt: d.updated_at, updatedBy: by?.name || null, canDelete: d.owner_id === user.id || m?.role === 'owner' });
+});
+// base = updatedAt que o aparelho tinha; se alguém salvou depois, devolve 409 com a versão nova
+route('PATCH', '/docs/:id', async ({ env, user, body, params }) => {
+  const { d } = await docAccess(env, user, params.id);
+  const text = await cleanBody(body.body);
+  if (body.base && d.updated_at > body.base && d.updated_by !== user.id) {
+    const by = await env.DB.prepare('SELECT name FROM users WHERE id = ?').bind(d.updated_by).first();
+    return json({ error: `${by?.name || 'Outra pessoa'} editou esta nota agora há pouco.`, conflict: true, body: d.body, updatedAt: d.updated_at }, 409);
+  }
+  const t = Math.max(now(), d.updated_at + 1);
+  await env.DB.prepare('UPDATE docs SET body = ?, title = ?, updated_at = ?, updated_by = ? WHERE id = ?').bind(text, docMeta(text).title, t, user.id, d.id).run();
+  return json({ updatedAt: t });
+});
+// acrescenta um versículo no fim da nota (usado pela leitura, sem sobrescrever o que outros escreveram)
+route('POST', '/docs/:id/verse', async ({ env, user, body, params }) => {
+  const { d } = await docAccess(env, user, params.id);
+  const b = book(body.book), c = int(body.chapter, 1, 150, 'capítulo'), v1 = int(body.from, 1, 176, 'versículo'), v2 = int(body.to ?? body.from, v1, 176, 'versículo');
+  const ref = `${b}.${c}.${v1}${v2 > v1 ? '-' + v2 : ''}`;
+  const text = d.body.trim().startsWith('<') || !d.body.trim()
+    ? d.body + `<div data-v="${ref}"></div><div><br></div>`
+    : d.body.replace(/\n+$/, '') + '\n' + `[[v:${ref}]]` + '\n';
+  if (text.length > 200000) fail(413, 'A nota ficou grande demais');
+  const t = Math.max(now(), d.updated_at + 1);
+  await env.DB.prepare('UPDATE docs SET body = ?, title = ?, updated_at = ?, updated_by = ? WHERE id = ?').bind(text, docMeta(text).title, t, user.id, d.id).run();
+  return json({ updatedAt: t });
+});
+route('DELETE', '/docs/:id', async ({ env, user, params }) => {
+  const { d, m } = await docAccess(env, user, params.id);
+  if (d.owner_id !== user.id && m?.role !== 'owner') fail(403, 'Só quem criou a nota (ou o criador do grupo) pode apagá-la');
+  await env.DB.prepare('DELETE FROM docs WHERE id = ?').bind(d.id).run();
+  return json({ ok: true });
+});
+
 /* ---------- entrada ---------- */
 export async function onRequest({ request, env }) {
   try {
@@ -627,7 +752,7 @@ export async function onRequest({ request, env }) {
       let body = {};
       if (method !== 'GET' && method !== 'DELETE') {
         const text = await request.text();
-        if (text.length > 20000) fail(413, 'Conteúdo muito grande');
+        if (text.length > 250000) fail(413, 'Conteúdo muito grande');
         try { body = text ? JSON.parse(text) : {}; } catch { fail(400, 'JSON inválido'); }
         if (typeof body !== 'object' || body === null) fail(400, 'JSON inválido');
       }

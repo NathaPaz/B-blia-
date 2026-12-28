@@ -6,7 +6,8 @@ import { viewToday, viewNotifications, loadStats, loadUnread } from './views-hom
 import { viewPlans, viewPlan, viewNewConfig, viewDay, goRead } from './views-plans.js';
 import { viewBible, viewChapters, viewChapter } from './views-bible.js';
 import { viewGroups, viewCommunity, viewNewCommunity, viewInvite } from './views-community.js';
-import { viewYou, viewMilestones, viewSettings } from './views-you.js';
+import { viewYou, viewMilestones, viewSettings, viewNotesTab } from './views-you.js';
+import { viewNote } from './notes.js';
 import { ribbonHTML } from './path.js';
 import { shouldGate, viewInstall } from './install.js';
 
@@ -121,6 +122,8 @@ export async function render(keepScroll) {
   else if ((m = h.match(/^\/comunidade\/([\w-]+)$/))) await viewCommunity(m[1]);
   else if ((m = h.match(/^\/convite\/(\w+)$/))) await viewInvite(m[1]);
   else if (h === '/eu') await viewYou();
+  else if (h === '/eu/notas' || h === '/notas') { if (h === '/notas') return location.replace('#/eu/notas'); await viewNotesTab(); }
+  else if ((m = h.match(/^\/nota\/([\w-]+)$/))) await viewNote(m[1]);
   else if (h === '/eu/marcos') await viewMilestones();
   else if (h === '/eu/ajustes') await viewSettings();
   else if (h.startsWith('/voce') || h === '/perfil' || h === '/ajustes') return location.replace('#/eu');

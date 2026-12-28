@@ -26,6 +26,9 @@ export const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS notifications ( id TEXT PRIMARY KEY, user_id TEXT NOT NULL, actor_id TEXT NOT NULL, type TEXT NOT NULL, community_id TEXT, post_id TEXT, text TEXT, created_at INTEGER NOT NULL, read_at INTEGER )',
   'CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, created_at)',
   'CREATE INDEX IF NOT EXISTS idx_notif_actor ON notifications(actor_id, type)',
+  "CREATE TABLE IF NOT EXISTS docs ( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, community_id TEXT, title TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL )",
+  'CREATE INDEX IF NOT EXISTS idx_docs_owner ON docs(owner_id, updated_at)',
+  'CREATE INDEX IF NOT EXISTS idx_docs_community ON docs(community_id, updated_at)',
 ];
 
 // Ajustes para bancos criados com uma versão anterior (erros de "coluna já existe" são ignorados).
