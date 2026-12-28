@@ -33,7 +33,9 @@ A barra de navegação tem **Hoje · Bíblia · Ler · Grupos · Eu**. O botão 
   - **Diário**: um mapa do ano com os dias em que você abriu o app, mais as marcações, anotações e leituras em ordem de data;
   - **Marcos**: 15 conquistas do caminho;
   - **Ajustes**: aparência Dia, Noite ou Automático, letra, lembrete, uso offline e conta.
-- Login com **Google** e notificações (comentários, encorajamentos e novos membros).
+- **Login com e-mail e senha.** A senha é guardada criptografada (PBKDF2-SHA256), e o login fica bloqueado por 15 minutos depois de 8 tentativas erradas. Em Ajustes você troca o nome e a senha; trocar a senha desconecta os outros aparelhos.
+- Notificações de comentários, encorajamentos e novos membros.
+- **Ainda não tem "esqueci a senha".** Para recuperar a senha por e-mail, é preciso ligar um serviço de envio de e-mails (como o Resend).
 
 **Identidade visual**
 - Cores: fundo linho `#F5F6F1`, texto em tinta `#1D2433`, ações em oliva `#5D6B2E`, links em lápis-lazúli `#2C4A86` e açafrão `#D99A1E` para a perseverança e as marcações. O modo Noite usa azul-noite.
@@ -53,11 +55,10 @@ public/                 site (o que o navegador baixa)
   fonts/                 Literata e IBM Plex Sans (SIL OFL)
   data/                 texto bíblico (Bíblia Livre) + índice dos livros
 src/worker.js           entrada do Worker: /api/* vai para a API, o resto é o site
-src/api.js              API (login Google, planos, marcações, grupos, notificações)
+src/api.js              API (login com e-mail e senha, planos, marcações, grupos, notificações)
 schema.sql              tabelas do banco D1 (banco novo)
 migrations/             atualizações para um banco que já existe
-wrangler.toml           configuração do Cloudflare Worker (site, banco D1 e ID do Google)
-.dev.vars               liga o "modo de teste" só no seu computador
+wrangler.toml           configuração do Cloudflare Worker (site e banco D1)
 ```
 
 ---
@@ -67,42 +68,15 @@ wrangler.toml           configuração do Cloudflare Worker (site, banco D1 e ID
 Com `npm install` feito na pasta, dá para usar:
 `npm run dev` (testa no computador) e `npm run deploy` (publica direto do terminal).
 
-## Passo 1 — Criar o login do Google (uma vez)
-
-1. Acesse https://console.cloud.google.com e crie um projeto (por exemplo, "Biblia Planos").
-2. Vá em **APIs e serviços → Tela de permissão OAuth** e configure:
-   - Tipo de usuário: **Externo**.
-   - Nome do app, e-mail de suporte e o link da política de privacidade: `https://SEU-SITE/privacidade.html`.
-   - Escopos: os padrões são suficientes (email, profile, openid).
-   - Depois, clique em **Publicar app**. Com esses escopos básicos, o Google não exige verificação.
-3. Vá em **Credenciais → Criar credenciais → ID do cliente OAuth**:
-   - Tipo: **Aplicativo da Web**.
-   - Em **Origens JavaScript autorizadas**, coloque:
-     - `https://biblia-planos.SEU-USUARIO.workers.dev` (o endereço que o Cloudflare mostrar)
-     - o seu domínio, se tiver um (ex.: `https://biblia.seudominio.com.br`)
-     - `http://localhost:8788` (para testar no computador)
-   - Copie o **ID do cliente**. Ele termina em `.apps.googleusercontent.com`.
-
-## Passo 2 — Colocar o ID do Google no app
-
-Abra o `wrangler.toml` e cole o ID do cliente do Google em `GOOGLE_CLIENT_ID`.
-
-**O banco de dados não precisa de passo manual.** No primeiro deploy, o Cloudflare cria o banco D1 `biblia` sozinho (sem `database_id` no `wrangler.toml`). O próprio app cria as tabelas na primeira vez que alguém o abre. Elas são as mesmas do `schema.sql`, só que listadas em `src/schema.js`.
-
-> Se você **já tinha um banco** criado com a versão anterior, rode também:
-> `npx wrangler d1 execute biblia --remote --file=migrations/0002_destaques_e_atividade.sql`
-
-## Passo 3 — Publicar (Cloudflare Workers)
+## Publicar (Cloudflare Workers)
 
 1. Envie a pasta para o GitHub. Este repositório já está pronto.
 2. No Cloudflare, vá em **Workers & Pages → Create → Import a repository** e escolha o repositório.
    - Build command: *(vazio)*
    - Deploy command: `npx wrangler deploy` (é o padrão)
-3. A cada push no `main`, o Cloudflare publica sozinho. O `wrangler.toml` já liga o site (`public/`), o banco (`DB`) e o `GOOGLE_CLIENT_ID`.
+3. A cada push no `main`, o Cloudflare publica sozinho. O `wrangler.toml` já liga o site (`public/`) e o banco (`DB`).
 
-> Sem o `GOOGLE_CLIENT_ID`, o app publica normalmente, mas a tela de entrada avisa que o login não está configurado.
-
-> **Importante:** nunca crie a variável `DEV_LOGIN` no Cloudflare. Ela permite entrar sem Google e existe só para testes no computador.
+O banco de dados não precisa de passo manual: no primeiro deploy, o Cloudflare cria o banco D1 `biblia` sozinho, e o próprio app cria e atualiza as tabelas (veja `src/schema.js`).
 
 Sempre que publicar uma versão nova, mude `VERSION` em `public/sw.js` para os celulares receberem a atualização.
 
@@ -112,12 +86,11 @@ Sempre que publicar uma versão nova, mude `VERSION` em `public/sw.js` para os c
 npx wrangler dev --port 8788
 ```
 
-Abra http://localhost:8788. Como o `.dev.vars` liga o **modo de teste**, aparece um campo para entrar só com um nome. Use dois navegadores (ou uma janela anônima) para testar com duas pessoas.
+Abra http://localhost:8788 e crie uma conta. Para testar com duas pessoas, use dois navegadores ou uma janela anônima.
 
 ## Antes de abrir para o público
 
 - Troque o e-mail de contato em `public/privacidade.html`.
-- Use o mesmo endereço do site no Google (Passo 1) e no Cloudflare.
 - O plano gratuito do Cloudflare D1 aguenta bastante uso para um app desse tamanho.
 
 ## Mudanças comuns

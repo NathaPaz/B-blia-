@@ -1,7 +1,10 @@
 // Gerado a partir de schema.sql: as tabelas são criadas sozinhas na primeira requisição.
 // Se mudar schema.sql, atualize esta lista também.
 export const SCHEMA = [
-  'CREATE TABLE IF NOT EXISTS users ( id TEXT PRIMARY KEY, google_sub TEXT UNIQUE, email TEXT, name TEXT NOT NULL, picture TEXT, created_at INTEGER NOT NULL )',
+  'CREATE TABLE IF NOT EXISTS users ( id TEXT PRIMARY KEY, google_sub TEXT UNIQUE, email TEXT, name TEXT NOT NULL, picture TEXT, password_hash TEXT, created_at INTEGER NOT NULL )',
+  'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)',
+  'CREATE TABLE IF NOT EXISTS login_attempts ( key TEXT NOT NULL, at INTEGER NOT NULL )',
+  'CREATE INDEX IF NOT EXISTS idx_attempts ON login_attempts(key, at)',
   'CREATE TABLE IF NOT EXISTS sessions ( token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL )',
   'CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)',
   "CREATE TABLE IF NOT EXISTS plans ( id TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT NOT NULL, days INTEGER NOT NULL, start TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', community_id TEXT, created_at INTEGER NOT NULL )",
@@ -23,4 +26,11 @@ export const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS notifications ( id TEXT PRIMARY KEY, user_id TEXT NOT NULL, actor_id TEXT NOT NULL, type TEXT NOT NULL, community_id TEXT, post_id TEXT, text TEXT, created_at INTEGER NOT NULL, read_at INTEGER )',
   'CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, created_at)',
   'CREATE INDEX IF NOT EXISTS idx_notif_actor ON notifications(actor_id, type)',
+];
+
+// Ajustes para bancos criados com uma versão anterior (erros de "coluna já existe" são ignorados).
+export const UPGRADES = [
+  'ALTER TABLE users ADD COLUMN password_hash TEXT',
+  "ALTER TABLE saved_verses ADD COLUMN color TEXT NOT NULL DEFAULT 'yellow'",
+  'ALTER TABLE notes ADD COLUMN verse_to INTEGER',
 ];

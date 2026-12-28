@@ -12,13 +12,6 @@ import { ribbonHTML } from './path.js';
 const OLD_KEY = 'biblia-planos-v1'; // versão antiga (planos só no aparelho)
 
 /* ---------- entrada ---------- */
-function loadGoogle() {
-  if (window.google?.accounts?.id) return Promise.resolve();
-  return new Promise((res, rej) => {
-    const s = Object.assign(document.createElement('script'), { src: 'https://accounts.google.com/gsi/client', async: true, onload: res, onerror: rej });
-    document.head.appendChild(s);
-  });
-}
 async function afterLogin() {
   setMe(await api('GET', '/me'));
   try {
@@ -37,39 +30,50 @@ async function afterLogin() {
   if (pending && location.hash !== target) location.hash = target;
   else render();
 }
+let loginMode = 'entrar';
 async function viewLogin() {
   setHeader(null); setTab('');
   const code = (location.hash.match(/^#\/convite\/(\w+)/) || [])[1];
-  if (code) sessionStorage.setItem('convite', code);
+  if (code) { sessionStorage.setItem('convite', code); loginMode = 'criar'; }
   let invite = null;
   if (code) { try { invite = await api('GET', `/invites/${code}`); } catch {} }
+  const criar = loginMode === 'criar';
   $view.innerHTML = `
     <div class="login">
       ${ribbonHTML()}
       <h1>A Bíblia, um pouco por dia.</h1>
       <p class="lede">Escolha um plano, marque o que tocou você, escreva no seu diário e leia junto com seu grupo. A faixa acima são os 66 livros: seu caminho começa nela.</p>
-      ${invite ? `<div class="invite-note"><p class="muted" style="margin:0">Você foi convidado para o grupo</p><p class="display" style="font-size:22px;margin:2px 0">${esc(invite.name)}</p><p class="muted small" style="margin:0">Entre para participar.</p></div>` : ''}
-      <div id="gbtn" class="gbtn"></div>
-      ${S.config.devLogin ? `<form id="devForm" class="dev-login"><p class="muted small">Modo de teste: entre só com um nome.</p><div class="row"><input id="devName" placeholder="Seu nome" required maxlength="60" aria-label="Seu nome"><button class="btn primary">Entrar</button></div></form>` : ''}
-      ${!S.config.googleClientId && !S.config.devLogin ? '<p class="small danger">O login com Google ainda não foi configurado (GOOGLE_CLIENT_ID).</p>' : ''}
-      <p class="small muted">Ao entrar, você concorda com a <a href="privacidade.html" style="text-decoration:underline">política de privacidade</a>.</p>
+      ${invite ? `<div class="invite-note"><p class="muted" style="margin:0">Você foi convidado para o grupo</p><p class="display" style="font-size:22px;margin:2px 0">${esc(invite.name)}</p><p class="muted small" style="margin:0">Crie sua conta ou entre para participar.</p></div>` : ''}
+      <div class="tabs" role="tablist">
+        <button role="tab" aria-selected="${!criar}" data-mode="entrar">Entrar</button>
+        <button role="tab" aria-selected="${criar}" data-mode="criar">Criar conta</button>
+      </div>
+      <form id="authForm" class="auth-form" novalidate>
+        ${criar ? '<label>Seu nome<input id="aName" autocomplete="name" maxlength="60" required></label>' : ''}
+        <label>E-mail<input id="aEmail" type="email" autocomplete="email" inputmode="email" autocapitalize="none" maxlength="200" required></label>
+        <label>Senha${criar ? ' <span class="muted small">(pelo menos 8 caracteres)</span>' : ''}
+          <span class="pw"><input id="aPass" type="password" autocomplete="${criar ? 'new-password' : 'current-password'}" minlength="8" maxlength="200" required><button type="button" class="link-btn small" id="showPw">Mostrar</button></span></label>
+        <p class="form-error" id="aErr" role="alert" hidden></p>
+        <button class="btn primary" id="aGo">${criar ? 'Criar conta' : 'Entrar'}</button>
+      </form>
+      ${criar ? '' : '<p class="muted small">Esqueceu a senha? Por enquanto, peça ajuda a quem administra o app.</p>'}
+      <p class="small muted">Ao continuar, você concorda com a <a href="privacidade.html" style="text-decoration:underline">política de privacidade</a>.</p>
     </div>`;
-  if (S.config.googleClientId) {
-    try {
-      await loadGoogle();
-      google.accounts.id.initialize({
-        client_id: S.config.googleClientId,
-        callback: async r => { try { await api('POST', '/auth/google', { credential: r.credential }); await afterLogin(); } catch (e) { fail(e); } },
-      });
-      const el = document.getElementById('gbtn');
-      if (el) google.accounts.id.renderButton(el, { theme: document.documentElement.dataset.theme === 'light' ? 'outline' : 'filled_black', size: 'large', shape: 'rectangular', text: 'continue_with', locale: 'pt-BR', width: Math.min(320, el.clientWidth || 300) });
-    } catch { toast('Não foi possível carregar o login do Google'); }
-  }
-  const f = document.getElementById('devForm');
-  if (f) f.onsubmit = async e => {
+  $view.querySelectorAll('[data-mode]').forEach(b => (b.onclick = () => { loginMode = b.dataset.mode; viewLogin(); }));
+  const pw = document.getElementById('aPass');
+  document.getElementById('showPw').onclick = e => { const show = pw.type === 'password'; pw.type = show ? 'text' : 'password'; e.target.textContent = show ? 'Esconder' : 'Mostrar'; };
+  const err = document.getElementById('aErr');
+  document.getElementById('authForm').onsubmit = async e => {
     e.preventDefault();
-    try { await api('POST', '/auth/dev', { name: document.getElementById('devName').value }); await afterLogin(); } catch (err) { fail(err); }
+    const go = document.getElementById('aGo');
+    const body = { email: document.getElementById('aEmail').value.trim(), password: pw.value };
+    if (criar) body.name = document.getElementById('aName').value.trim();
+    if (criar && !body.name) { err.textContent = 'Digite seu nome.'; err.hidden = false; return; }
+    go.disabled = true; err.hidden = true;
+    try { await api('POST', criar ? '/auth/register' : '/auth/login', body); await afterLogin(); }
+    catch (x) { err.textContent = x.message; err.hidden = false; go.disabled = false; }
   };
+  document.getElementById(criar ? 'aName' : 'aEmail').focus();
 }
 
 /* ---------- dia de uso (perseverança) ---------- */
@@ -85,7 +89,6 @@ async function startDay() {
 let booted = false;
 async function boot() {
   await getBooks();
-  try { S.config = await api('GET', '/config'); } catch {}
   try { setMe(await api('GET', '/me')); await startDay(); }
   catch (e) {
     if (e.status === 0) { const snap = loadSnapshot(); if (snap) { setMe(snap); toast('Sem conexão — mostrando seus dados salvos'); } }

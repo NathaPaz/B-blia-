@@ -364,3 +364,14 @@ mark { background: linear-gradient(transparent 55%, color-mix(in srgb, var(--saf
 #toast { position: fixed; left: 50%; bottom: calc(92px + env(safe-area-inset-bottom)); transform: translate(-50%, 16px); background: var(--ink); color: var(--bg);
   padding: 10px 16px; border-radius: 8px; font-size: 15px; opacity: 0; pointer-events: none; transition: .2s; z-index: 60; max-width: 90vw; text-align: center; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* formulário de entrada */
+.auth-form { display: grid; gap: 14px; margin: 6px 0 18px; }
+.auth-form label { display: grid; gap: 6px; font-weight: 500; font-size: 15px; }
+.auth-form input { width: 100%; background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 13px 14px; font-size: 16px; }
+.auth-form input:focus { outline: 2px solid var(--olive); outline-offset: 0; border-color: transparent; }
+.pw { position: relative; display: block; }
+.pw input { padding-right: 84px; }
+.pw .link-btn { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); }
+.form-error { margin: 0; color: var(--rose); font-size: 14.5px; }
+.login .tabs { margin-top: 26px; }

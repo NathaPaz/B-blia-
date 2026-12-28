@@ -1,6 +1,6 @@
 // Eu: diário (marcações, anotações e leituras), mapa do ano, marcos do caminho e ajustes.
 import {
-  S, $view, api, fail, toast, esc, ask, setHeader, setTab, avatar, timeAgo, prefs, savePrefs, applyTheme, ICON, HL, HL_NAMES,
+  S, $view, api, fail, toast, esc, ask, sheet, setHeader, setTab, avatar, timeAgo, prefs, savePrefs, applyTheme, ICON, HL, HL_NAMES,
   planInfo, planName, planDef, planDays, labelFor, verseText, verseRef, getBook, clearSnapshot, persist,
   toISO, todayDate, addDays, pad, download, activePlan,
 } from './core.js';
@@ -158,7 +158,8 @@ export async function viewSettings() {
     <button class="btn secondary" id="offline" style="margin-top:10px">Guardar a Bíblia para ler sem internet</button>
     <h2 class="sec">Conta</h2>
     <p class="muted small" style="margin:-4px 0 12px">${esc(S.me.user.email || '')}</p>
-    <button class="btn secondary" id="logout">Sair</button>
+    <div class="row"><button class="btn secondary" id="editName">Mudar nome</button><button class="btn secondary" id="changePw">Trocar senha</button></div>
+    <button class="btn secondary" id="logout" style="margin-top:10px">Sair</button>
     <button class="btn secondary danger" id="delAcc" style="margin-top:10px">Excluir minha conta</button>
     ${window.DEMO_API ? '<h2 class="sec">Demonstração</h2><p class="muted small" style="margin:-4px 0 12px">Esta prévia usa dados de exemplo, guardados só neste navegador.</p><button class="btn secondary" id="resetDemo">Recomeçar a demonstração</button>' : ''}
     <h2 class="sec">Sobre o texto</h2>
@@ -174,9 +175,29 @@ export async function viewSettings() {
     try { for (const b of S.books) { await getBook(b.id); btn.textContent = `Guardando… ${++n} de 66 livros`; } btn.textContent = 'A Bíblia está guardada neste aparelho'; }
     catch { btn.textContent = 'Não deu certo. Toque para tentar de novo'; btn.disabled = false; }
   };
+  document.getElementById('editName').onclick = () => {
+    const d = sheet(`<p class="sheet-title">Seu nome</p><input id="nn" class="full" maxlength="60" value="${esc(S.me.user.name)}" aria-label="Nome">
+      <div class="row" style="margin-top:14px"><button class="btn secondary" data-close>Cancelar</button><button class="btn primary" id="sv">Salvar</button></div>`);
+    d.querySelector('#sv').onclick = async () => {
+      const name = d.querySelector('#nn').value.trim();
+      try { await api('PATCH', '/me', { name }); S.me.user.name = name; persist(); d.close(); toast('Nome salvo'); viewSettings(); } catch (e) { fail(e); }
+    };
+  };
+  document.getElementById('changePw').onclick = () => {
+    const d = sheet(`<p class="sheet-title">Trocar senha</p>
+      <form class="auth-form" id="pwf"><label>Senha atual<input id="pc" type="password" autocomplete="current-password" required></label>
+      <label>Nova senha <span class="muted small">(pelo menos 8 caracteres)</span><input id="pn" type="password" autocomplete="new-password" minlength="8" required></label>
+      <p class="form-error" id="pe" role="alert" hidden></p>
+      <div class="row"><button type="button" class="btn secondary" data-close>Cancelar</button><button class="btn primary">Trocar senha</button></div></form>`);
+    d.querySelector('#pwf').onsubmit = async e => {
+      e.preventDefault();
+      const pe = d.querySelector('#pe');
+      try { await api('POST', '/auth/password', { current: d.querySelector('#pc').value, password: d.querySelector('#pn').value }); d.close(); toast('Senha trocada. Outros aparelhos foram desconectados.'); }
+      catch (x) { pe.textContent = x.message; pe.hidden = false; }
+    };
+  };
   document.getElementById('logout').onclick = async () => {
     try { await api('POST', '/auth/logout'); } catch {}
-    try { window.google?.accounts?.id?.disableAutoSelect(); } catch {}
     S.me = null; S.stats = null; clearSnapshot(); location.hash = '#/'; S.render();
   };
   document.getElementById('delAcc').onclick = async () => {

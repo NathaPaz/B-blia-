@@ -14,7 +14,3 @@ binding = "DB"
 database_name = "biblia"
 # Sem database_id: no primeiro deploy o Cloudflare cria o banco "biblia" sozinho.
 # As tabelas são criadas pelo próprio app (src/schema.js) na primeira requisição.
-
-[vars]
-# ID do cliente OAuth do Google (Google Cloud Console > APIs e serviços > Credenciais)
-GOOGLE_CLIENT_ID = ""

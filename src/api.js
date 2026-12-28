@@ -1,5 +1,5 @@
 // API do app (Cloudflare Worker + banco D1). Chamada por src/worker.js para /api/*.
-// Variáveis de ambiente: GOOGLE_CLIENT_ID (obrigatória), DEV_LOGIN=1 (só para testes locais).
+// Login comum: e-mail e senha (guardada com PBKDF2-SHA256).
 // Banco: binding D1 chamado DB.
 
 const BOOKS = 'GEN EXO LEV NUM DEU JOS JDG RUT 1SA 2SA 1KI 2KI 1CH 2CH EZR NEH EST JOB PSA PRO ECC SNG ISA JER LAM EZK DAN HOS JOL AMO OBA JON MIC NAM HAB ZEP HAG ZEC MAL MAT MRK LUK JHN ACT ROM 1CO 2CO GAL EPH PHP COL 1TH 2TH 1TI 2TI TIT PHM HEB JAS 1PE 2PE 1JN 2JN 3JN JUD REV'.split(' ');
@@ -45,32 +45,50 @@ function inviteCode() {
   return Array.from(r, x => A[x % A.length]).join('');
 }
 
-/* ---------- login com Google ---------- */
-let jwksCache = { keys: null, exp: 0 };
-async function googleKeys() {
-  if (jwksCache.keys && jwksCache.exp > now()) return jwksCache.keys;
-  const res = await fetch('https://www.googleapis.com/oauth2/v3/certs');
-  if (!res.ok) fail(502, 'Não foi possível validar o login do Google');
-  const maxAge = +(/max-age=(\d+)/.exec(res.headers.get('cache-control') || '')?.[1] || 3600);
-  jwksCache = { keys: (await res.json()).keys, exp: now() + maxAge * 1000 };
-  return jwksCache.keys;
+/* ---------- senhas ---------- */
+const PBKDF2_ITER = 100000; // limite do Cloudflare Workers
+async function pbkdf2(password, salt, iterations = PBKDF2_ITER) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256);
+  return new Uint8Array(bits);
 }
-async function verifyGoogleToken(token, clientId) {
-  const parts = String(token || '').split('.');
-  if (parts.length !== 3) fail(401, 'Login inválido');
-  const header = JSON.parse(new TextDecoder().decode(b64urlToBytes(parts[0])));
-  const payload = JSON.parse(new TextDecoder().decode(b64urlToBytes(parts[1])));
-  if (header.alg !== 'RS256') fail(401, 'Login inválido');
-  const jwk = (await googleKeys()).find(k => k.kid === header.kid);
-  if (!jwk) fail(401, 'Login inválido');
-  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
-  const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64urlToBytes(parts[2]), new TextEncoder().encode(parts[0] + '.' + parts[1]));
-  if (!ok) fail(401, 'Login inválido');
-  if (payload.aud !== clientId) fail(401, 'Login de outro aplicativo');
-  if (!['accounts.google.com', 'https://accounts.google.com'].includes(payload.iss)) fail(401, 'Login inválido');
-  if (payload.exp * 1000 < now()) fail(401, 'Login expirado, tente de novo');
-  if (!payload.email_verified) fail(401, 'E-mail do Google não verificado');
-  return payload;
+async function hashPassword(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  return `pbkdf2$${PBKDF2_ITER}$${bytesToB64url(salt)}$${bytesToB64url(await pbkdf2(password, salt))}`;
+}
+async function checkPassword(password, stored) {
+  const [alg, iter, salt, hash] = String(stored || '').split('$');
+  if (alg !== 'pbkdf2' || !hash) return false;
+  const got = await pbkdf2(password, b64urlToBytes(salt), +iter);
+  const want = b64urlToBytes(hash);
+  if (got.length !== want.length) return false;
+  let diff = 0; for (let i = 0; i < got.length; i++) diff |= got[i] ^ want[i];
+  return diff === 0;
+}
+const emailOf = v => {
+  const e = str(v, 200, { required: true, name: 'E-mail' }).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) fail(400, 'Digite um e-mail válido, como nome@gmail.com');
+  return e;
+};
+const passwordOf = v => {
+  if (typeof v !== 'string' || v.length < 8) fail(400, 'A senha precisa ter pelo menos 8 caracteres');
+  if (v.length > 200) fail(400, 'Senha muito longa');
+  return v;
+};
+// trava depois de muitas tentativas erradas (por e-mail e por endereço de rede)
+async function tooManyAttempts(env, keys) {
+  const since = now() - 15 * 60000;
+  for (const k of keys) {
+    const r = await env.DB.prepare('SELECT COUNT(*) AS n FROM login_attempts WHERE key = ? AND at > ?').bind(k, since).first();
+    if (r.n >= 8) return true;
+  }
+  return false;
+}
+async function recordAttempt(env, keys) {
+  await env.DB.batch([
+    ...keys.map(k => env.DB.prepare('INSERT INTO login_attempts (key, at) VALUES (?, ?)').bind(k, now())),
+    env.DB.prepare('DELETE FROM login_attempts WHERE at < ?').bind(now() - 86400000),
+  ]);
 }
 
 async function startSession(env, request, userId) {
@@ -145,36 +163,54 @@ const routes = [];
 const route = (method, pattern, handler, { auth = true } = {}) =>
   routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), handler, auth });
 
-route('GET', '/config', async ({ env }) => json({ googleClientId: env.GOOGLE_CLIENT_ID || null, devLogin: env.DEV_LOGIN === '1' }), { auth: false });
+route('GET', '/config', async () => json({ login: 'password' }), { auth: false });
 
-route('POST', '/auth/google', async ({ env, request, body }) => {
-  if (!env.GOOGLE_CLIENT_ID) fail(500, 'GOOGLE_CLIENT_ID não configurado');
-  const g = await verifyGoogleToken(body.credential, env.GOOGLE_CLIENT_ID);
-  let user = await env.DB.prepare('SELECT * FROM users WHERE google_sub = ?').bind(g.sub).first();
-  if (user) {
-    await env.DB.prepare('UPDATE users SET email = ?, name = ?, picture = ? WHERE id = ?').bind(g.email, g.name || g.email, g.picture || null, user.id).run();
-    user = { ...user, email: g.email, name: g.name || g.email, picture: g.picture || null };
-  } else {
-    user = { id: uid(), google_sub: g.sub, email: g.email, name: g.name || g.email, picture: g.picture || null, created_at: now() };
-    await env.DB.prepare('INSERT INTO users (id, google_sub, email, name, picture, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(user.id, user.google_sub, user.email, user.name, user.picture, user.created_at).run();
-  }
-  return json({ user: publicUser(user) }, 200, { 'set-cookie': await startSession(env, request, user.id) });
-}, { auth: false });
-
-// Login de teste (só quando DEV_LOGIN=1). Nunca ligue em produção.
-route('POST', '/auth/dev', async ({ env, request, body }) => {
-  if (env.DEV_LOGIN !== '1') fail(404, 'Não encontrado');
+route('POST', '/auth/register', async ({ env, request, body }) => {
   const name = str(body.name, 60, { required: true, name: 'Nome' });
-  const sub = 'dev:' + name.toLowerCase();
-  let user = await env.DB.prepare('SELECT * FROM users WHERE google_sub = ?').bind(sub).first();
-  if (!user) {
-    user = { id: uid(), google_sub: sub, email: `${name.toLowerCase().replace(/\W+/g, '.')}@teste.local`, name, picture: null, created_at: now() };
-    await env.DB.prepare('INSERT INTO users (id, google_sub, email, name, picture, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(user.id, user.google_sub, user.email, user.name, null, user.created_at).run();
+  const email = emailOf(body.email);
+  const password = passwordOf(body.password);
+  const ip = 'ip:' + (request.headers.get('cf-connecting-ip') || 'local');
+  const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM login_attempts WHERE key = ? AND at > ?').bind('reg:' + ip, now() - 3600000).first();
+  if (recent.n >= 10) fail(429, 'Muitas contas criadas daqui agora há pouco. Tente de novo mais tarde.');
+  if (await env.DB.prepare('SELECT 1 AS x FROM users WHERE email = ?').bind(email).first()) fail(409, 'Já existe uma conta com esse e-mail. Toque em “Entrar”.');
+  const user = { id: uid(), email, name, picture: null, created_at: now() };
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO users (id, email, name, picture, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(user.id, email, name, null, await hashPassword(password), user.created_at),
+    env.DB.prepare('INSERT INTO login_attempts (key, at) VALUES (?, ?)').bind('reg:' + ip, now()),
+  ]);
+  return json({ user: publicUser(user) }, 200, { 'set-cookie': await startSession(env, request, user.id) });
+}, { auth: false });
+
+route('POST', '/auth/login', async ({ env, request, body }) => {
+  const email = emailOf(body.email);
+  if (typeof body.password !== 'string' || !body.password) fail(400, 'Digite sua senha');
+  const keys = ['email:' + email, 'ip:' + (request.headers.get('cf-connecting-ip') || 'local')];
+  if (await tooManyAttempts(env, keys)) fail(429, 'Muitas tentativas erradas. Espere 15 minutos e tente de novo.');
+  const user = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first();
+  if (!user || !(await checkPassword(body.password, user.password_hash))) {
+    await recordAttempt(env, keys);
+    fail(401, 'E-mail ou senha incorretos');
   }
   return json({ user: publicUser(user) }, 200, { 'set-cookie': await startSession(env, request, user.id) });
 }, { auth: false });
+
+route('POST', '/auth/password', async ({ env, request, user, body }) => {
+  const full = await env.DB.prepare('SELECT password_hash FROM users WHERE id = ?').bind(user.id).first();
+  if (!(await checkPassword(String(body.current || ''), full.password_hash))) fail(400, 'A senha atual está incorreta');
+  const next = passwordOf(body.password);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(next), user.id),
+    env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
+  ]);
+  return json({ ok: true }, 200, { 'set-cookie': await startSession(env, request, user.id) });
+});
+
+route('PATCH', '/me', async ({ env, user, body }) => {
+  const name = str(body.name, 60, { required: true, name: 'Nome' });
+  await env.DB.prepare('UPDATE users SET name = ? WHERE id = ?').bind(name, user.id).run();
+  return json({ ok: true });
+});
 
 route('POST', '/auth/logout', async ({ env, request }) => {
   const token = readCookie(request, 'sid');
@@ -208,6 +244,7 @@ route('DELETE', '/me', async ({ env, user }) => {
     env.DB.prepare('DELETE FROM activity_days WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM votd_likes WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM notifications WHERE user_id = ? OR actor_id = ?').bind(u, u),
+    env.DB.prepare('DELETE FROM login_attempts WHERE key = ?').bind('email:' + user.email),
     env.DB.prepare('DELETE FROM users WHERE id = ?').bind(u),
   ]);
   return json({ ok: true }, 200, { 'set-cookie': 'sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });

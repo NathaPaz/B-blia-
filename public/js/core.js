@@ -3,7 +3,6 @@ import { planDef, durationLabel, buildPlan, labelFor, unitWords } from './plans.
 
 export const S = {
   me: null,            // { user, plans, verses, notes }
-  config: { googleClientId: null, devLogin: false },
   books: null,
   stats: null,
   unread: 0,

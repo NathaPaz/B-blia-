@@ -3,12 +3,21 @@
 
 CREATE TABLE IF NOT EXISTS users (
   id          TEXT PRIMARY KEY,
-  google_sub  TEXT UNIQUE,
+  google_sub  TEXT UNIQUE,              -- não usado (login antigo com Google)
   email       TEXT,
   name        TEXT NOT NULL,
   picture     TEXT,
+  password_hash TEXT,                   -- pbkdf2$iterações$sal$hash
   created_at  INTEGER NOT NULL
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email);
+
+-- Tentativas de login erradas (trava depois de várias seguidas)
+CREATE TABLE IF NOT EXISTS login_attempts (
+  key  TEXT NOT NULL,
+  at   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attempts ON login_attempts(key, at);
 
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash  TEXT PRIMARY KEY,
