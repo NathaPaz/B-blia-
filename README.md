@@ -52,10 +52,11 @@ public/                 site (o que o navegador baixa)
   js/views-*.js          telas (Hoje, Planos, Bíblia, Grupos, Eu)
   fonts/                 Literata e IBM Plex Sans (SIL OFL)
   data/                 texto bíblico (Bíblia Livre) + índice dos livros
-functions/api/[[path]].js   API (Cloudflare Pages Functions)
+src/worker.js           entrada do Worker: /api/* vai para a API, o resto é o site
+src/api.js              API (login Google, planos, marcações, grupos, notificações)
 schema.sql              tabelas do banco D1 (banco novo)
 migrations/             atualizações para um banco que já existe
-wrangler.toml           configuração do Cloudflare (banco + ID do Google)
+wrangler.toml           configuração do Cloudflare Worker (site, banco D1 e ID do Google)
 .dev.vars               liga o "modo de teste" só no seu computador
 ```
 
@@ -77,7 +78,7 @@ Com `npm install` feito na pasta, dá para usar:
 3. Vá em **Credenciais → Criar credenciais → ID do cliente OAuth**:
    - Tipo: **Aplicativo da Web**.
    - Em **Origens JavaScript autorizadas**, coloque:
-     - `https://SEU-PROJETO.pages.dev`
+     - `https://biblia-planos.SEU-USUARIO.workers.dev` (o endereço que o Cloudflare mostrar)
      - o seu domínio, se tiver um (ex.: `https://biblia.seudominio.com.br`)
      - `http://localhost:8788` (para testar no computador)
    - Copie o **ID do cliente**. Ele termina em `.apps.googleusercontent.com`.
@@ -105,14 +106,15 @@ wrangler d1 execute biblia --remote --file=schema.sql
 > Se você **já tinha criado o banco** com a versão anterior, rode também:
 > `wrangler d1 execute biblia --remote --file=migrations/0002_destaques_e_atividade.sql`
 
-## Passo 3 — Publicar
+## Passo 3 — Publicar (Cloudflare Workers)
 
-1. Envie a pasta para um repositório no GitHub. O `.gitignore` já deixa de fora os arquivos locais.
-2. No Cloudflare, vá em **Workers & Pages → Create → Pages → Connect to Git** e escolha o repositório.
-   - Framework preset: **None**
+1. Envie a pasta para o GitHub. Este repositório já está pronto.
+2. No Cloudflare, vá em **Workers & Pages → Create → Import a repository** e escolha o repositório.
    - Build command: *(vazio)*
-   - Build output directory: **public**
-3. Na primeira publicação, o Cloudflare lê o `wrangler.toml` e liga o banco (`DB`) e o `GOOGLE_CLIENT_ID` sozinho. Para conferir, abra **Settings → Bindings** (deve aparecer o D1 `DB`) e **Settings → Variables**.
+   - Deploy command: `npx wrangler deploy` (é o padrão)
+3. A cada push no `main`, o Cloudflare publica sozinho. O `wrangler.toml` já liga o site (`public/`), o banco (`DB`) e o `GOOGLE_CLIENT_ID`.
+
+> O deploy **só funciona depois do Passo 2**, com o `database_id` real no `wrangler.toml`. Com os zeros, o Cloudflare não encontra o banco.
 
 > **Importante:** nunca crie a variável `DEV_LOGIN` no Cloudflare. Ela permite entrar sem Google e existe só para testes no computador.
 
@@ -122,7 +124,7 @@ Sempre que publicar uma versão nova, mude `VERSION` em `public/sw.js` para os c
 
 ```bash
 wrangler d1 execute biblia --local --file=schema.sql
-wrangler pages dev --port 8788
+wrangler dev --port 8788
 ```
 
 Abra http://localhost:8788. Como o `.dev.vars` liga o **modo de teste**, aparece um campo para entrar só com um nome. Use dois navegadores (ou uma janela anônima) para testar com duas pessoas.

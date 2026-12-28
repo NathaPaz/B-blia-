@@ -1,4 +1,4 @@
-// API do app (Cloudflare Pages Functions + banco D1).
+// API do app (Cloudflare Worker + banco D1). Chamada por src/worker.js para /api/*.
 // Variáveis de ambiente: GOOGLE_CLIENT_ID (obrigatória), DEV_LOGIN=1 (só para testes locais).
 // Banco: binding D1 chamado DB.
 
