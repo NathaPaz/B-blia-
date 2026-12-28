@@ -1,0 +1,26 @@
+// Gerado a partir de schema.sql: as tabelas são criadas sozinhas na primeira requisição.
+// Se mudar schema.sql, atualize esta lista também.
+export const SCHEMA = [
+  'CREATE TABLE IF NOT EXISTS users ( id TEXT PRIMARY KEY, google_sub TEXT UNIQUE, email TEXT, name TEXT NOT NULL, picture TEXT, created_at INTEGER NOT NULL )',
+  'CREATE TABLE IF NOT EXISTS sessions ( token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL )',
+  'CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)',
+  "CREATE TABLE IF NOT EXISTS plans ( id TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT NOT NULL, days INTEGER NOT NULL, start TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', community_id TEXT, created_at INTEGER NOT NULL )",
+  'CREATE INDEX IF NOT EXISTS idx_plans_user ON plans(user_id)',
+  'CREATE INDEX IF NOT EXISTS idx_plans_community ON plans(community_id)',
+  'CREATE TABLE IF NOT EXISTS plan_days ( plan_id TEXT NOT NULL, day INTEGER NOT NULL, done_at INTEGER NOT NULL, PRIMARY KEY (plan_id, day) )',
+  "CREATE TABLE IF NOT EXISTS saved_verses ( id TEXT PRIMARY KEY, user_id TEXT NOT NULL, book TEXT NOT NULL, chapter INTEGER NOT NULL, verse INTEGER NOT NULL, color TEXT NOT NULL DEFAULT 'yellow', created_at INTEGER NOT NULL, UNIQUE (user_id, book, chapter, verse) )",
+  'CREATE TABLE IF NOT EXISTS notes ( id TEXT PRIMARY KEY, user_id TEXT NOT NULL, book TEXT NOT NULL, chapter INTEGER NOT NULL, verse INTEGER NOT NULL, verse_to INTEGER, text TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL )',
+  'CREATE INDEX IF NOT EXISTS idx_notes_user ON notes(user_id)',
+  "CREATE TABLE IF NOT EXISTS communities ( id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', invite_code TEXT UNIQUE NOT NULL, owner_id TEXT NOT NULL, plan_kind TEXT, plan_days INTEGER, plan_start TEXT, created_at INTEGER NOT NULL )",
+  "CREATE TABLE IF NOT EXISTS members ( community_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'member', joined_at INTEGER NOT NULL, PRIMARY KEY (community_id, user_id) )",
+  'CREATE INDEX IF NOT EXISTS idx_members_user ON members(user_id)',
+  "CREATE TABLE IF NOT EXISTS posts ( id TEXT PRIMARY KEY, community_id TEXT NOT NULL, user_id TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', verse_book TEXT, verse_chapter INTEGER, verse_from INTEGER, verse_to INTEGER, verse_text TEXT, created_at INTEGER NOT NULL )",
+  'CREATE INDEX IF NOT EXISTS idx_posts_community ON posts(community_id, created_at)',
+  'CREATE TABLE IF NOT EXISTS comments ( id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL )',
+  'CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id, created_at)',
+  'CREATE TABLE IF NOT EXISTS activity_days ( user_id TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (user_id, day) )',
+  'CREATE TABLE IF NOT EXISTS votd_likes ( day TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (day, user_id) )',
+  'CREATE TABLE IF NOT EXISTS notifications ( id TEXT PRIMARY KEY, user_id TEXT NOT NULL, actor_id TEXT NOT NULL, type TEXT NOT NULL, community_id TEXT, post_id TEXT, text TEXT, created_at INTEGER NOT NULL, read_at INTEGER )',
+  'CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_notif_actor ON notifications(actor_id, type)',
+];

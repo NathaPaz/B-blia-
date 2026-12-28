@@ -65,7 +65,7 @@ wrangler.toml           configuração do Cloudflare Worker (site, banco D1 e ID
 ## Atalhos (opcional)
 
 Com `npm install` feito na pasta, dá para usar:
-`npm run db:create` (cria o banco), `npm run db:init` (cria as tabelas), `npm run dev` (testa no computador).
+`npm run dev` (testa no computador) e `npm run deploy` (publica direto do terminal).
 
 ## Passo 1 — Criar o login do Google (uma vez)
 
@@ -83,28 +83,14 @@ Com `npm install` feito na pasta, dá para usar:
      - `http://localhost:8788` (para testar no computador)
    - Copie o **ID do cliente**. Ele termina em `.apps.googleusercontent.com`.
 
-## Passo 2 — Criar o banco no Cloudflare (uma vez)
+## Passo 2 — Colocar o ID do Google no app
 
-No terminal, dentro da pasta do projeto:
+Abra o `wrangler.toml` e cole o ID do cliente do Google em `GOOGLE_CLIENT_ID`.
 
-```bash
-npm install -g wrangler
-wrangler login
-wrangler d1 create biblia
-```
+**O banco de dados não precisa de passo manual.** No primeiro deploy, o Cloudflare cria o banco D1 `biblia` sozinho (sem `database_id` no `wrangler.toml`). O próprio app cria as tabelas na primeira vez que alguém o abre. Elas são as mesmas do `schema.sql`, só que listadas em `src/schema.js`.
 
-O comando mostra um `database_id`. Agora abra o `wrangler.toml` e:
-- cole o `database_id` no lugar dos zeros;
-- cole o ID do cliente do Google em `GOOGLE_CLIENT_ID`.
-
-Depois crie as tabelas:
-
-```bash
-wrangler d1 execute biblia --remote --file=schema.sql
-```
-
-> Se você **já tinha criado o banco** com a versão anterior, rode também:
-> `wrangler d1 execute biblia --remote --file=migrations/0002_destaques_e_atividade.sql`
+> Se você **já tinha um banco** criado com a versão anterior, rode também:
+> `npx wrangler d1 execute biblia --remote --file=migrations/0002_destaques_e_atividade.sql`
 
 ## Passo 3 — Publicar (Cloudflare Workers)
 
@@ -114,7 +100,7 @@ wrangler d1 execute biblia --remote --file=schema.sql
    - Deploy command: `npx wrangler deploy` (é o padrão)
 3. A cada push no `main`, o Cloudflare publica sozinho. O `wrangler.toml` já liga o site (`public/`), o banco (`DB`) e o `GOOGLE_CLIENT_ID`.
 
-> O deploy **só funciona depois do Passo 2**, com o `database_id` real no `wrangler.toml`. Com os zeros, o Cloudflare não encontra o banco.
+> Sem o `GOOGLE_CLIENT_ID`, o app publica normalmente, mas a tela de entrada avisa que o login não está configurado.
 
 > **Importante:** nunca crie a variável `DEV_LOGIN` no Cloudflare. Ela permite entrar sem Google e existe só para testes no computador.
 
@@ -123,8 +109,7 @@ Sempre que publicar uma versão nova, mude `VERSION` em `public/sw.js` para os c
 ## Testar no computador
 
 ```bash
-wrangler d1 execute biblia --local --file=schema.sql
-wrangler dev --port 8788
+npx wrangler dev --port 8788
 ```
 
 Abra http://localhost:8788. Como o `.dev.vars` liga o **modo de teste**, aparece um campo para entrar só com um nome. Use dois navegadores (ou uma janela anônima) para testar com duas pessoas.
