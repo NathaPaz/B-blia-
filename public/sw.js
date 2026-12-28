@@ -1,5 +1,5 @@
 // Service worker: funciona offline. Mude VERSION a cada nova publicação.
-const VERSION = 'v10';
+const VERSION = 'v11';
 const SHELL = `shell-${VERSION}`;
 const DATA = 'biblia-dados-v1'; // texto bíblico (não muda entre versões do app)
 const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/plans.js', 'js/core.js', 'js/reader.js', 'js/views-home.js', 'js/views-plans.js', 'js/views-bible.js', 'js/views-community.js', 'js/views-you.js', 'js/path.js', 'js/install.js', 'js/notes.js', 'fonts/literata-latin-opsz-normal.woff2', 'fonts/literata-latin-opsz-italic.woff2', 'fonts/ibm-plex-sans-latin-400-normal.woff2', 'fonts/ibm-plex-sans-latin-500-normal.woff2', 'fonts/ibm-plex-sans-latin-600-normal.woff2', 'data/books.json',

@@ -148,6 +148,7 @@ async function deleteCommunity(env, id) {
   const planIds = (await env.DB.prepare('SELECT id FROM plans WHERE community_id = ?').bind(id).all()).results.map(r => r.id);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM comments WHERE post_id IN (SELECT id FROM posts WHERE community_id = ?)').bind(id),
+    env.DB.prepare('DELETE FROM reactions WHERE post_id IN (SELECT id FROM posts WHERE community_id = ?)').bind(id),
     env.DB.prepare('DELETE FROM posts WHERE community_id = ?').bind(id),
     env.DB.prepare('DELETE FROM members WHERE community_id = ?').bind(id),
     env.DB.prepare('DELETE FROM notifications WHERE community_id = ?').bind(id),
@@ -235,6 +236,7 @@ route('DELETE', '/me', async ({ env, user }) => {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM comments WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM comments WHERE post_id IN (SELECT id FROM posts WHERE user_id = ?)').bind(u),
+    env.DB.prepare('DELETE FROM reactions WHERE user_id = ? OR post_id IN (SELECT id FROM posts WHERE user_id = ?)').bind(u, u),
     env.DB.prepare('DELETE FROM posts WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM members WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM plan_days WHERE plan_id IN (SELECT id FROM plans WHERE user_id = ?)').bind(u),
@@ -452,6 +454,24 @@ route('DELETE', '/communities/:id', async ({ env, user, params }) => {
 });
 
 /* mural */
+// Reações: uma por pessoa em cada publicação (tocar de novo tira; escolher outra troca)
+export const REACTIONS = ['🙏', '❤️', '🙌', '🔥', '👏', '😂', '😮', '😢', '✝️', '🕊️', '📖', '💪', '🥹', '🤍', '😊', '🎉'];
+// comentários e reações das publicações, numa ida ao banco cada
+async function withExtras(env, posts) {
+  if (!posts.length) return [];
+  const ids = posts.map(p => p.id), qs = ids.map(() => '?').join(',');
+  const [comments, reactions] = await Promise.all([
+    env.DB.prepare(`SELECT c.*, u.name AS author_name, u.picture AS author_picture FROM comments c JOIN users u ON u.id = c.user_id
+      WHERE c.post_id IN (${qs}) ORDER BY c.created_at`).bind(...ids).all(),
+    env.DB.prepare(`SELECT r.post_id, r.user_id, r.emoji, u.name FROM reactions r JOIN users u ON u.id = r.user_id
+      WHERE r.post_id IN (${qs}) ORDER BY r.created_at`).bind(...ids).all(),
+  ]);
+  return posts.map(p => ({
+    ...p,
+    comments: comments.results.filter(c => c.post_id === p.id),
+    reactions: reactions.results.filter(r => r.post_id === p.id).map(({ user_id, emoji, name }) => ({ user_id, emoji, name })),
+  }));
+}
 route('GET', '/communities/:id/posts', async ({ env, user, params, url }) => {
   await requireMember(env, params.id, user);
   const before = Number(url.searchParams.get('before')) || 9e15;
@@ -459,14 +479,7 @@ route('GET', '/communities/:id/posts', async ({ env, user, params, url }) => {
     SELECT p.*, u.name AS author_name, u.picture AS author_picture
     FROM posts p JOIN users u ON u.id = p.user_id
     WHERE p.community_id = ? AND p.created_at < ? ORDER BY p.created_at DESC LIMIT 20`).bind(params.id, before).all()).results;
-  let comments = [];
-  if (posts.length) {
-    const ids = posts.map(p => p.id);
-    comments = (await env.DB.prepare(`
-      SELECT c.*, u.name AS author_name, u.picture AS author_picture FROM comments c JOIN users u ON u.id = c.user_id
-      WHERE c.post_id IN (${ids.map(() => '?').join(',')}) ORDER BY c.created_at`).bind(...ids).all()).results;
-  }
-  return json(posts.map(p => ({ ...p, comments: comments.filter(c => c.post_id === p.id) })));
+  return json(await withExtras(env, posts));
 });
 route('POST', '/communities/:id/posts', async ({ env, user, body, params }) => {
   await requireMember(env, params.id, user);
@@ -496,6 +509,7 @@ route('DELETE', '/posts/:id', async ({ env, user, params }) => {
   if (p.user_id !== user.id && m.role !== 'owner') fail(403, 'Sem permissão');
   await env.DB.batch([
     env.DB.prepare('DELETE FROM comments WHERE post_id = ?').bind(p.id),
+    env.DB.prepare('DELETE FROM reactions WHERE post_id = ?').bind(p.id),
     env.DB.prepare('DELETE FROM notifications WHERE post_id = ?').bind(p.id),
     env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(p.id),
   ]);
@@ -508,6 +522,21 @@ route('POST', '/posts/:id/comments', async ({ env, user, body, params }) => {
   await env.DB.prepare('INSERT INTO comments (id, post_id, user_id, text, created_at) VALUES (?, ?, ?, ?, ?)').bind(c.id, p.id, user.id, text, c.created_at).run();
   if (p.user_id !== user.id) await notify(env, { to: p.user_id, actor: user.id, type: 'comment', community: p.community_id, post: p.id, text: text.slice(0, 140) });
   return json({ id: c.id, post_id: p.id, user_id: user.id, text, created_at: c.created_at, author_name: user.name, author_picture: user.picture });
+});
+route('PUT', '/posts/:id/reaction', async ({ env, user, body, params }) => {
+  const { p } = await postWithRole(env, user, params.id);
+  const emoji = body.emoji ?? null;
+  if (emoji !== null && !REACTIONS.includes(emoji)) fail(400, 'Reação inválida');
+  const stmts = [env.DB.prepare("DELETE FROM notifications WHERE type = 'reaction' AND post_id = ? AND actor_id = ?").bind(p.id, user.id)];
+  if (emoji) {
+    stmts.push(env.DB.prepare('INSERT INTO reactions (post_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(post_id, user_id) DO UPDATE SET emoji = excluded.emoji, created_at = excluded.created_at')
+      .bind(p.id, user.id, emoji, now()));
+    if (p.user_id !== user.id) stmts.push(env.DB.prepare('INSERT INTO notifications (id, user_id, actor_id, type, community_id, post_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(uid(), p.user_id, user.id, 'reaction', p.community_id, p.id, (emoji + ' ' + (p.text || p.verse_text || '')).slice(0, 140), now()));
+  } else stmts.push(env.DB.prepare('DELETE FROM reactions WHERE post_id = ? AND user_id = ?').bind(p.id, user.id));
+  await env.DB.batch(stmts);
+  const rows = (await env.DB.prepare('SELECT r.user_id, r.emoji, u.name FROM reactions r JOIN users u ON u.id = r.user_id WHERE r.post_id = ? ORDER BY r.created_at').bind(p.id).all()).results;
+  return json({ reactions: rows });
 });
 route('DELETE', '/comments/:id', async ({ env, user, params }) => {
   const c = await env.DB.prepare('SELECT * FROM comments WHERE id = ?').bind(params.id).first();
@@ -602,13 +631,7 @@ route('GET', '/feed', async ({ env, user, url }) => {
     FROM posts p JOIN members m ON m.community_id = p.community_id AND m.user_id = ?
     JOIN users u ON u.id = p.user_id JOIN communities c ON c.id = p.community_id
     WHERE p.created_at < ? ORDER BY p.created_at DESC LIMIT 20`).bind(user.id, before).all()).results;
-  let comments = [];
-  if (posts.length) {
-    const ids = posts.map(p => p.id);
-    comments = (await env.DB.prepare(`SELECT c.*, u.name AS author_name, u.picture AS author_picture FROM comments c JOIN users u ON u.id = c.user_id
-      WHERE c.post_id IN (${ids.map(() => '?').join(',')}) ORDER BY c.created_at`).bind(...ids).all()).results;
-  }
-  return json(posts.map(p => ({ ...p, comments: comments.filter(c => c.post_id === p.id) })));
+  return json(await withExtras(env, posts));
 });
 
 /* ---------- notas (pessoais e do grupo) ---------- */

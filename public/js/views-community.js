@@ -12,6 +12,24 @@ const range = (a, b) => { const r = []; for (let v = a; v <= (b || a); v++) r.pu
 const mark = (id, name, size = 46) => `<span class="group-mark" style="background:${markColor(id)};width:${size}px;height:${size}px">${esc(name.trim()[0]?.toUpperCase() || '?')}</span>`;
 
 /* ---------- publicações ---------- */
+// a mesma lista existe no servidor (src/api.js)
+export const REACTIONS = ['🙏', '❤️', '🙌', '🔥', '👏', '😂', '😮', '😢', '✝️', '🕊️', '📖', '💪', '🥹', '🤍', '😊', '🎉'];
+const SMILE_PLUS = '<svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><circle cx="11" cy="12.5" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="8.3" cy="10.8" r="1.1" fill="currentColor"/><circle cx="13.7" cy="10.8" r="1.1" fill="currentColor"/><path d="M7.8 14.6c1.6 2 4.8 2 6.4 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M19.5 2.5v5M17 5h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+const firstName = n => (n || '').split(' ')[0];
+function reactGroups(p) {
+  const g = new Map();
+  for (const r of p.reactions || []) {
+    const x = g.get(r.emoji) || { n: 0, mine: false, names: [] };
+    x.n++; x.names.push(r.user_id === S.me.user.id ? 'você' : firstName(r.name)); if (r.user_id === S.me.user.id) x.mine = true;
+    g.set(r.emoji, x);
+  }
+  return [...g.entries()].sort((a, b) => b[1].n - a[1].n);
+}
+function reactsHTML(p) {
+  const groups = reactGroups(p);
+  return `<div class="reacts">${groups.map(([e, x]) => `<button class="react${x.mine ? ' mine' : ''}" data-react="${e}" aria-pressed="${x.mine}" aria-label="${e} ${x.n}: ${esc(x.names.join(', '))}" title="${esc(x.names.join(', '))}">${e}<span>${x.n}</span></button>`).join('')}
+    <button class="react-add" data-react-add aria-label="Reagir com emoji">${SMILE_PLUS}${groups.length ? '' : '<span>Reagir</span>'}</button></div>`;
+}
 export function postHTML(p, { showCommunity = false, isOwner = false } = {}) {
   const canDel = p.user_id === S.me.user.id || isOwner || p.my_role === 'owner';
   const verse = p.verse_book ? `<blockquote class="verse-card">${esc(p.verse_text)}
@@ -22,6 +40,7 @@ export function postHTML(p, { showCommunity = false, isOwner = false } = {}) {
       <span class="muted small">${showCommunity ? `em <a href="#/comunidade/${p.community_id}">${esc(p.community_name)}</a>, ` : ''}${timeAgo(p.created_at)}</span></div>
       ${canDel ? `<button class="icon-btn small" data-delpost aria-label="Apagar publicação">${ICON.close}</button>` : ''}</header>
     ${p.text ? `<p class="post-text">${esc(p.text)}</p>` : ''}${verse}
+    ${reactsHTML(p)}
     <div class="comments">${p.comments.map(cm => `<div class="comment">${avatar(cm.author_name, cm.author_picture, 26)}
       <div class="grow"><b>${esc(cm.author_name)}</b> ${esc(cm.text)} <span class="muted small">${timeAgo(cm.created_at)}</span></div>
       ${cm.user_id === S.me.user.id || isOwner || p.my_role === 'owner' ? `<button class="icon-btn small" data-delcom="${cm.id}" aria-label="Apagar comentário">${ICON.close}</button>` : ''}</div>`).join('')}
@@ -29,13 +48,49 @@ export function postHTML(p, { showCommunity = false, isOwner = false } = {}) {
     </div>
   </article>`;
 }
+async function setReaction(post, emoji, redraw) {
+  const me = S.me.user;
+  const mine = (post.reactions ||= []).find(r => r.user_id === me.id);
+  const next = mine?.emoji === emoji ? null : emoji;
+  const before = post.reactions;
+  post.reactions = post.reactions.filter(r => r.user_id !== me.id).concat(next ? [{ user_id: me.id, emoji: next, name: me.name }] : []);
+  redraw();
+  try { post.reactions = (await api('PUT', `/posts/${post.id}/reaction`, { emoji: next })).reactions; redraw(); }
+  catch (err) { post.reactions = before; redraw(); fail(err); }
+}
+function reactSheet(post, redraw) {
+  const mine = (post.reactions || []).find(r => r.user_id === S.me.user.id)?.emoji;
+  const groups = reactGroups(post);
+  const d = sheet(`<p class="sheet-title">Reagir</p>
+    <div class="react-grid">${REACTIONS.map(e => `<button data-pick="${e}" class="${e === mine ? 'mine' : ''}" aria-label="${e}" aria-pressed="${e === mine}">${e}</button>`).join('')}</div>
+    ${mine ? '<button class="link-btn small" data-pick-off style="margin-top:10px">Tirar minha reação</button>' : ''}
+    ${groups.length ? `<h3 class="sec" style="margin-top:20px">Quem reagiu</h3><ul class="react-who">${(post.reactions || []).slice().reverse().map(r => `<li><span>${r.emoji}</span>${esc(r.user_id === S.me.user.id ? 'Você' : r.name)}</li>`).join('')}</ul>` : ''}`);
+  d.addEventListener('click', e => {
+    const b = e.target.closest('[data-pick],[data-pick-off]'); if (!b) return;
+    d.close();
+    setReaction(post, 'pick' in b.dataset ? b.dataset.pick : mine, redraw);
+  });
+}
 export function bindPosts(container, getPosts, setPosts, redraw) {
+  // segurar o dedo na publicação também abre as reações
+  let hold = null;
+  container.addEventListener('pointerdown', e => {
+    const el = e.target.closest('[data-post]');
+    if (!el || e.target.closest('button,a,input,form,.verse-card')) return;
+    hold = setTimeout(() => { hold = 'done'; const post = getPosts().find(p => p.id === el.dataset.post); if (post) { navigator.vibrate?.(10); reactSheet(post, redraw); } }, 500);
+  });
+  const cancel = () => { if (hold && hold !== 'done') clearTimeout(hold); };
+  ['pointerup', 'pointercancel', 'pointermove'].forEach(t => container.addEventListener(t, e => { if (t !== 'pointermove' || Math.abs(e.movementY) > 3) cancel(); }));
+  container.addEventListener('contextmenu', e => { if (hold === 'done' || e.target.closest('[data-post]') && !e.target.closest('a,input')) e.preventDefault(); });
   container.onclick = async e => {
+    if (hold === 'done') { hold = null; return; }
     const t = e.target;
     const el = t.closest('[data-post]');
     if (!el) return;
     const pid = el.dataset.post;
     const post = getPosts().find(p => p.id === pid);
+    if (t.closest('[data-react]')) return setReaction(post, t.closest('[data-react]').dataset.react, redraw);
+    if (t.closest('[data-react-add]')) return reactSheet(post, redraw);
     if (t.closest('[data-delpost]')) {
       if (!await ask('Apagar esta publicação e as respostas?', 'Apagar', true)) return;
       try { await api('DELETE', `/posts/${pid}`); setPosts(getPosts().filter(p => p.id !== pid)); redraw(); toast('Publicação apagada'); } catch (err) { fail(err); }

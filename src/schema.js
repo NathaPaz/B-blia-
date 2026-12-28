@@ -21,6 +21,7 @@ export const SCHEMA = [
   'CREATE INDEX IF NOT EXISTS idx_posts_community ON posts(community_id, created_at)',
   'CREATE TABLE IF NOT EXISTS comments ( id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL )',
   'CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id, created_at)',
+  'CREATE TABLE IF NOT EXISTS reactions ( post_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (post_id, user_id) )',
   'CREATE TABLE IF NOT EXISTS activity_days ( user_id TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (user_id, day) )',
   'CREATE TABLE IF NOT EXISTS votd_likes ( day TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (day, user_id) )',
   'CREATE TABLE IF NOT EXISTS notifications ( id TEXT PRIMARY KEY, user_id TEXT NOT NULL, actor_id TEXT NOT NULL, type TEXT NOT NULL, community_id TEXT, post_id TEXT, text TEXT, created_at INTEGER NOT NULL, read_at INTEGER )',

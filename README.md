@@ -29,6 +29,7 @@ A barra de navegação tem **Hoje · Bíblia · Ler · Grupos · Eu**. O botão 
   - Encorajar;
   - convite por código ou link;
   - moderação feita por quem criou o grupo.
+- **Reações no mural:** cada publicação do grupo aceita uma reação com emoji por pessoa (🙏 ❤️ 🙌 🔥 e mais 12). Toque numa reação para dar a mesma, toque de novo para tirar, ou use o botão de carinha (ou segure o dedo na publicação) para escolher outra e ver quem reagiu. O autor recebe um aviso em Notificações.
 - **Notas (como as do iPhone):** a primeira linha vira o título, e o texto salva sozinho enquanto você escreve. Os versículos entram recolhidos (por exemplo, "Lucas 5:1–3") e abrem o texto quando você toca. Para colocar um versículo, use **Versículo** dentro da nota, ou selecione o versículo na leitura e toque em **Nota**.
   - **Pessoais**, em **Eu → Notas**.
   - **Do grupo**, na aba **Notas** do grupo: todos os membros veem e editam. Se duas pessoas editam ao mesmo tempo, o app avisa e pergunta qual versão manter. Quem criou a nota, ou quem criou o grupo, pode apagá-la.

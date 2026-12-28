@@ -134,8 +134,9 @@ export async function viewNotifications() {
   let list;
   try { list = await api('GET', '/notifications'); } catch (e) { $view.innerHTML = `<p class="loading">${esc(e.message)}</p>`; return; }
   if (S.unread) { api('POST', '/notifications/read').catch(() => {}); S.unread = 0; setTab('home'); }
-  if (!list.length) { $view.innerHTML = '<div class="empty"><p class="display">Nada por aqui ainda.</p><p class="muted">Comentários nas suas publicações, encorajamentos e novos membros dos seus grupos aparecem aqui.</p></div>'; return; }
+  if (!list.length) { $view.innerHTML = '<div class="empty"><p class="display">Nada por aqui ainda.</p><p class="muted">Comentários e reações nas suas publicações, encorajamentos e novos membros dos seus grupos aparecem aqui.</p></div>'; return; }
   const what = n => n.type === 'comment' ? `comentou na sua publicação em <b>${esc(n.community_name || '')}</b>: “${esc(n.text)}”`
+    : n.type === 'reaction' ? `reagiu com ${esc([...(n.text || '').split(' ')][0])} à sua publicação em <b>${esc(n.community_name || '')}</b>${n.text && n.text.indexOf(' ') > 0 && n.text.slice(n.text.indexOf(' ') + 1).trim() ? `: “${esc(n.text.slice(n.text.indexOf(' ') + 1).slice(0, 80))}${n.text.length > 80 ? '…' : ''}”` : ''}`
     : n.type === 'encourage' ? `te encorajou: <b>${esc(n.text)}</b>`
     : `entrou no grupo <b>${esc(n.community_name || '')}</b>`;
   $view.innerHTML = `<ul class="notifs">${list.map(n => `<li class="${n.read_at ? '' : 'unread'}"><a href="${n.community_id ? `#/comunidade/${n.community_id}` : '#/'}">

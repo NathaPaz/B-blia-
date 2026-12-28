@@ -119,6 +119,15 @@ CREATE TABLE IF NOT EXISTS comments (
 );
 CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id, created_at);
 
+-- reações com emoji no mural (uma por pessoa em cada publicação)
+CREATE TABLE IF NOT EXISTS reactions (
+  post_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  emoji TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (post_id, user_id)
+);
+
 -- Dias em que a pessoa abriu o app (perseverança)
 CREATE TABLE IF NOT EXISTS activity_days (
   user_id  TEXT NOT NULL,
