@@ -229,7 +229,7 @@ export async function viewCommunity(id) {
     const members = c.members.map(m => `<li class="member">${avatar(m.name, m.picture, 38)}
       <div class="grow"><b>${esc(m.name)}</b>${m.role === 'owner' ? ' <span class="badge">criou o grupo</span>' : ''}
       ${c.plan && m.plan_id ? `<br><span class="muted small">${m.done_count} ${m.done_count === 1 ? 'dia lido' : 'dias lidos'}${m.done_today ? ', leu hoje' : ''}</span>` : ''}</div>
-      ${m.id !== S.me.user.id ? `<button class="pill-btn" data-enc="${m.id}">Encorajar</button>` : ''}
+      ${m.id !== S.me.user.id ? `<button class="pill-btn" data-enc="${m.id}">Chamar para ler</button>` : ''}
       ${owner && m.id !== S.me.user.id ? `<button class="icon-btn small" data-remove="${m.id}" aria-label="Remover ${esc(m.name)} do grupo">${ICON.close}</button>` : ''}</li>`).join('');
     $view.innerHTML = `
       <header class="me-head" style="margin-top:8px">${mark(c.id, c.name, 56)}<div class="grow"><h1 style="font-size:26px">${esc(c.name)}</h1>${c.description ? `<p class="muted">${esc(c.description)}</p>` : ''}</div></header>
@@ -313,11 +313,11 @@ let encMsgs = null;
 async function encourageSheet(cid, m) {
   try { encMsgs ||= await api('GET', '/encouragements'); } catch (e) { return fail(e); }
   const first = m.name.split(' ')[0];
-  const d = sheet(`<p class="sheet-title">Encorajar ${esc(first)}</p><p class="muted small" style="margin-top:-4px">${esc(first)} recebe uma notificação com a mensagem.</p>
+  const d = sheet(`<p class="sheet-title">Chamar ${esc(first)} para ler</p><p class="muted small" style="margin-top:-4px">${esc(first)} recebe uma notificação no celular com a mensagem.</p>
     <div class="choices">${encMsgs.map((t, i) => `<button class="choice" data-m="${i}"><b>${esc(t)}</b></button>`).join('')}</div>`);
   d.addEventListener('click', async e => {
     const b = e.target.closest('[data-m]'); if (!b) return;
-    try { await api('POST', `/communities/${cid}/encourage/${m.id}`, { message: +b.dataset.m }); d.close(); toast(`Encorajamento enviado para ${first}`); S.stats = null; }
+    try { await api('POST', `/communities/${cid}/encourage/${m.id}`, { message: +b.dataset.m }); d.close(); toast(`${first} foi chamado para ler`); S.stats = null; }
     catch (err) { fail(err); }
   });
 }

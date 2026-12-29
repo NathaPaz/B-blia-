@@ -1,18 +1,19 @@
 // Hoje: o caminho (66 livros), a semana, a leitura do dia, o versículo do dia e os grupos.
 import { votdFor, parseRef } from './plans.js';
 import {
-  S, $view, api, fail, toast, esc, sheet, setHeader, setTab, avatar, timeAgo, greeting, prefs, ICON,
+  S, $view, api, fail, toast, esc, sheet, setHeader, setTab, avatar, timeAgo, greeting, prefs, savePrefs, ICON,
   activePlan, planInfo, planName, labelFor, minutes, wordsOf, toISO, todayDate, addDays,
   verseText, verseRef, persist,
 } from './core.js';
 import { imageSheet, shareToCommunity, noteSheet } from './reader.js';
 import { ribbonHTML, legendHTML, chaptersRead } from './path.js';
+import { pushState, enablePush, setBadge } from './push.js';
 
 export async function loadStats() {
   try { S.stats = await api('GET', `/stats?today=${toISO(todayDate())}`); } catch {}
 }
 export async function loadUnread() {
-  try { const n = await api('GET', '/notifications'); S.unread = n.filter(x => !x.read_at).length; } catch {}
+  try { const n = await api('GET', '/notifications'); S.unread = n.filter(x => !x.read_at).length; setBadge(S.unread); } catch {}
 }
 const fmtInt = n => n.toLocaleString('pt-BR');
 
@@ -26,6 +27,29 @@ export function weekHTML() {
     <ol>${days.map((d, i) => `<li class="${set.has(toISO(d)) ? 'on' : ''}${i === 6 ? ' today' : ''}">${letters[d.getDay()]}<span></span></li>`).join('')}</ol>
     <p><b>${st.streak} ${st.streak === 1 ? 'dia' : 'dias'}</b>${st.streak === 1 ? 'seguido' : 'seguidos'}. Recorde: ${st.bestStreak}.</p>
   </div>`;
+}
+
+/* cartão para ligar as notificações (volta a aparecer 2 dias depois de "Agora não") */
+function pushCardHTML() {
+  const st = pushState();
+  if (st === 'on' || st === 'unsupported' || st === 'denied') return '';
+  if (prefs.pushLater && Date.now() - prefs.pushLater < 2 * 86400000) return '';
+  return `<section class="push-card" id="pushCard" aria-label="Notificações">
+    <div class="push-ico">${ICON.bell}</div>
+    <div class="grow"><p class="push-title">Deixe o app chamar você para a leitura</p>
+      <p class="meta">Um lembrete na hora que você escolher, o versículo do dia e os recados do seu grupo, direto no celular.</p>
+      <div class="row"><button class="btn primary" id="pushOn">Ativar notificações</button><button class="btn secondary" id="pushLater">Agora não</button></div></div>
+  </section>`;
+}
+function bindPushCard() {
+  const on = document.getElementById('pushOn'); if (!on) return;
+  on.onclick = async () => {
+    on.disabled = true;
+    const r = await enablePush();
+    if (r.ok) { document.getElementById('pushCard')?.remove(); toast('Notificações ativadas. Ajuste os horários em Eu → Ajustes.'); }
+    else { on.disabled = false; toast(r.why); }
+  };
+  document.getElementById('pushLater').onclick = () => { prefs.pushLater = Date.now(); savePrefs(); document.getElementById('pushCard')?.remove(); };
 }
 
 export async function viewToday() {
@@ -71,6 +95,7 @@ export async function viewToday() {
       ${legendHTML()}
     </section>
     ${weekHTML()}
+    ${pushCardHTML()}
     ${readingBlock}
     <section class="votd" aria-label="Versículo do dia">
       <p class="label">Versículo do dia</p>
@@ -97,6 +122,7 @@ export async function viewToday() {
   };
   api('GET', `/votd/${iso}`).then(setLike).catch(() => {});
   likeBtn.onclick = async () => { try { setLike(await api('POST', `/votd/${iso}/like`, { liked: !likeBtn.dataset.liked })); } catch (e) { fail(e); } };
+  bindPushCard();
   document.getElementById('vimg').onclick = () => imageSheet(text, ref2);
   document.getElementById('vgroup').onclick = () => shareToCommunity(code, c, verses, text);
   document.getElementById('vmore').onclick = () => {
@@ -134,11 +160,17 @@ export async function viewNotifications() {
   let list;
   try { list = await api('GET', '/notifications'); } catch (e) { $view.innerHTML = `<p class="loading">${esc(e.message)}</p>`; return; }
   if (S.unread) { api('POST', '/notifications/read').catch(() => {}); S.unread = 0; setTab('home'); }
-  if (!list.length) { $view.innerHTML = '<div class="empty"><p class="display">Nada por aqui ainda.</p><p class="muted">Comentários e reações nas suas publicações, encorajamentos e novos membros dos seus grupos aparecem aqui.</p></div>'; return; }
+  setBadge(0);
+  if (!list.length) { $view.innerHTML = '<div class="empty"><p class="display">Nada por aqui ainda.</p><p class="muted">Tudo o que acontece nos seus grupos aparece aqui: publicações, comentários, reações, notas, quem já leu e quem chamou você para ler.</p></div>'; return; }
   const what = n => n.type === 'comment' ? `comentou na sua publicação em <b>${esc(n.community_name || '')}</b>: “${esc(n.text)}”`
     : n.type === 'reaction' ? `reagiu com ${esc([...(n.text || '').split(' ')][0])} à sua publicação em <b>${esc(n.community_name || '')}</b>${n.text && n.text.indexOf(' ') > 0 && n.text.slice(n.text.indexOf(' ') + 1).trim() ? `: “${esc(n.text.slice(n.text.indexOf(' ') + 1).slice(0, 80))}${n.text.length > 80 ? '…' : ''}”` : ''}`
-    : n.type === 'encourage' ? `te encorajou: <b>${esc(n.text)}</b>`
+    : n.type === 'encourage' ? `chamou você para ler: <b>${esc(n.text)}</b>`
+    : n.type === 'post' ? `publicou em <b>${esc(n.community_name || '')}</b>: “${esc(n.text || '')}”`
+    : n.type === 'gcomment' ? `comentou no mural de <b>${esc(n.community_name || '')}</b>: “${esc(n.text || '')}”`
+    : n.type === 'doc' ? `${(n.text || '').startsWith('criou|') ? 'criou' : 'editou'} a nota <b>${esc((n.text || '').replace(/^(criou|editou)\|/, ''))}</b> em ${esc(n.community_name || '')}`
+    : n.type === 'read' ? `já fez a leitura (${esc(n.text || '')}) em <b>${esc(n.community_name || '')}</b>. E você?`
     : `entrou no grupo <b>${esc(n.community_name || '')}</b>`;
-  $view.innerHTML = `<ul class="notifs">${list.map(n => `<li class="${n.read_at ? '' : 'unread'}"><a href="${n.community_id ? `#/comunidade/${n.community_id}` : '#/'}">
+  const href = n => n.type === 'doc' && n.post_id ? `#/nota/${n.post_id}` : n.community_id ? `#/comunidade/${n.community_id}` : '#/';
+  $view.innerHTML = `<ul class="notifs">${list.map(n => `<li class="${n.read_at ? '' : 'unread'}"><a href="${href(n)}">
     ${avatar(n.actor_name, n.actor_picture, 38)}<span class="grow"><b>${esc(n.actor_name)}</b> ${what(n)}<br><span class="muted small">${timeAgo(n.created_at)}</span></span></a></li>`).join('')}</ul>`;
 }

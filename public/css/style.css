@@ -487,3 +487,21 @@ body.editing .fmt-bar { padding-bottom: max(6px, env(safe-area-inset-bottom)); }
 .react-who { list-style: none; padding: 0; margin: 6px 0 0; }
 .react-who li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--rule); }
 .react-who li span { font-size: 22px; width: 28px; text-align: center; }
+
+/* notificações no celular */
+.push-card { display: flex; gap: 14px; align-items: flex-start; margin: 18px 0; padding: 16px; border-radius: 14px; background: color-mix(in srgb, var(--saffron) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--saffron) 35%, var(--rule)); }
+.push-card .push-ico { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--saffron); color: #1d2433; }
+.push-card .push-ico svg { width: 22px; height: 22px; }
+.push-card .push-title { margin: 0 0 4px; font-family: var(--serif); font-size: 19px; font-weight: 600; line-height: 1.3; }
+.push-card .meta { margin: 0 0 12px; }
+.push-card .row { gap: 8px; }
+.switches { display: block; }
+.switch-row { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--rule); cursor: pointer; }
+.switch-row:last-child { border-bottom: 0; }
+.switch-row .grow { display: flex; flex-direction: column; gap: 3px; }
+.switch-row input[type=time] { width: auto; padding: 6px 8px; font: 500 15px var(--sans); }
+.switch-row input[type=checkbox] { appearance: none; -webkit-appearance: none; flex: none; width: 46px; height: 28px; border-radius: 14px; background: var(--rule); position: relative; cursor: pointer; transition: background .15s; margin: 0; }
+.switch-row input[type=checkbox]::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .15s; }
+.switch-row input[type=checkbox]:checked { background: var(--olive); }
+.switch-row input[type=checkbox]:checked::after { transform: translateX(18px); }
+.switch-row input[type=checkbox]:focus-visible { outline: 2px solid var(--lapis); outline-offset: 2px; }

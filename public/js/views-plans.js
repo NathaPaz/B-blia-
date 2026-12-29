@@ -1,4 +1,5 @@
 // Planos: meus planos, catálogo com mini-faixas, temas, criação, detalhe e leitura do dia.
+import { syncPush } from './push.js';
 import { CATALOG, TOPICS, planUnits, buildPlan } from './plans.js';
 import {
   S, $view, api, fail, toast, esc, ask, persist, prefs, savePrefs, setHeader, setTab, ICON,
@@ -131,7 +132,7 @@ export function viewNewConfig(id) {
       try {
         const plan = await api('POST', '/plans', { kind: def.id, days: sel.days, start: sel.start, name: sel.name });
         plan.done = {}; S.me.plans.push(plan); persist();
-        prefs.activeId = plan.id; savePrefs();
+        prefs.activeId = plan.id; savePrefs(); syncPush();
         toast('Plano começado'); location.replace('#/');
       } catch (err) { fail(err); e.target.disabled = false; }
     };
@@ -145,7 +146,7 @@ export async function viewDay(id, i) {
   const info = planInfo(plan);
   i = Math.min(Math.max(0, i), info.days.length - 1);
   setHeader(`Dia ${i + 1} de ${info.days.length}`, `#/plano/${id}`); setTab('read');
-  prefs.activeId = plan.id; savePrefs();
+  prefs.activeId = plan.id; savePrefs(); syncPush();
   $view.innerHTML = `<div class="reader-top"><span class="muted small grow">${esc(planName(plan))}, ${fmtLong(addDays(info.start, i))}</span>${fontButton()}</div>
     <article class="reader"><div class="loading">Carregando…</div></article>`;
   bindReader($view);

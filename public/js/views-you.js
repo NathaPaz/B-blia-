@@ -1,4 +1,5 @@
 // Eu: diário (marcações, anotações e leituras), mapa do ano, marcos do caminho e ajustes.
+import { pushState, pushHelp, enablePush, disablePush, forgetDevice } from './push.js';
 import {
   S, $view, api, fail, toast, esc, ask, sheet, setHeader, setTab, avatar, timeAgo, prefs, savePrefs, applyTheme, ICON, HL, HL_NAMES,
   planInfo, planName, planDef, planDays, labelFor, verseText, verseRef, getBook, clearSnapshot, persist,
@@ -149,15 +150,16 @@ export async function viewSettings() {
   const plan = activePlan();
   $view.innerHTML = `${head('ajustes')}
     <div class="settings">
-      <a href="#/notificacoes">${ICON.bell}<span class="grow">Notificações</span>${ICON.chevron}</a>
+      <a href="#/notificacoes">${ICON.bell}<span class="grow">Avisos dos grupos</span>${ICON.chevron}</a>
       <a href="#/grupos">${ICON.people}<span class="grow">Meus grupos</span>${ICON.chevron}</a>
       <a href="#/instalar">${ICON.share}<span class="grow">Como instalar em outro aparelho</span>${ICON.chevron}</a>
       <div class="field"><span>Aparência</span><div class="seg-mini">${[['light', 'Dia'], ['dark', 'Noite'], ['auto', 'Automático']].map(([k, l]) => `<button data-t="${k}" aria-pressed="${prefs.theme === k}">${l}</button>`).join('')}</div></div>
       <div class="field"><span>Tamanho da letra</span><div class="stepper"><button data-f="-1" aria-label="Diminuir">A−</button><b id="fsz">${prefs.fontSize}</b><button data-f="1" aria-label="Aumentar">A+</button></div></div>
-      <div class="field"><label for="rtime">Lembrete diário</label><input type="time" id="rtime" value="${prefs.reminder}"></div>
     </div>
-    <p class="muted small" style="margin:10px 0">O lembrete vira um evento no calendário do celular, com alarme todos os dias até o fim do plano.</p>
-    <button class="btn secondary" id="ics" ${plan ? '' : 'disabled'}>Adicionar lembrete ao calendário</button>
+    <h2 class="sec">Notificações no celular</h2>
+    <div id="pushBox"><p class="muted small">Carregando…</p></div>
+    <h2 class="sec">Mais</h2>
+    <button class="btn secondary" id="ics" ${plan ? '' : 'disabled'}>Pôr o lembrete também no calendário</button>
     <button class="btn secondary" id="offline" style="margin-top:10px">Guardar a Bíblia para ler sem internet</button>
     <h2 class="sec">Conta</h2>
     <p class="muted small" style="margin:-4px 0 12px">${esc(S.me.user.email || '')}</p>
@@ -170,7 +172,7 @@ export async function viewSettings() {
     <p class="credits">A ordem cronológica é aproximada e organizada por capítulos. <a href="privacidade.html">Privacidade</a></p>`;
   $view.querySelectorAll('[data-t]').forEach(b => (b.onclick = () => { prefs.theme = b.dataset.t; savePrefs(); applyTheme(); viewSettings(); }));
   $view.querySelectorAll('[data-f]').forEach(b => (b.onclick = () => { prefs.fontSize = Math.min(30, Math.max(14, prefs.fontSize + +b.dataset.f)); savePrefs(); applyTheme(); document.getElementById('fsz').textContent = prefs.fontSize; }));
-  document.getElementById('rtime').onchange = e => { prefs.reminder = e.target.value || '07:00'; savePrefs(); };
+  pushSettings(document.getElementById('pushBox'));
   document.getElementById('resetDemo')?.addEventListener('click', () => window.resetDemo());
   if (plan) document.getElementById('ics').onclick = () => makeICS(plan);
   document.getElementById('offline').onclick = async e => {
@@ -200,6 +202,7 @@ export async function viewSettings() {
     };
   };
   document.getElementById('logout').onclick = async () => {
+    await forgetDevice();
     try { await api('POST', '/auth/logout'); } catch {}
     S.me = null; S.stats = null; clearSnapshot(); location.hash = '#/'; S.render();
   };
@@ -207,6 +210,38 @@ export async function viewSettings() {
     if (!await ask('Excluir sua conta? Seus planos, marcações, anotações, publicações e os grupos que você criou serão apagados para sempre.', 'Excluir minha conta', true)) return;
     try { await api('DELETE', '/me'); S.me = null; clearSnapshot(); toast('Conta excluída'); location.hash = '#/'; S.render(); } catch (e) { fail(e); }
   };
+}
+/* notificações: ligar/desligar, horário do lembrete e o que avisar */
+async function pushSettings(box) {
+  const st = pushState();
+  if (st !== 'on') {
+    box.innerHTML = st === 'unsupported' || st === 'denied'
+      ? `<p class="muted small">${st === 'denied' ? 'As notificações estão bloqueadas neste aparelho. ' : ''}${esc(pushHelp())}</p>`
+      : `<p class="muted small" style="margin:0 0 10px">Ligue para receber o lembrete da leitura, o versículo do dia e os recados dos seus grupos.</p><button class="btn primary" id="pOn">Ativar notificações</button>`;
+    const on = box.querySelector('#pOn');
+    if (on) on.onclick = async () => { on.disabled = true; const r = await enablePush(); if (r.ok) { toast('Notificações ativadas'); pushSettings(box); } else { on.disabled = false; toast(r.why); } };
+    return;
+  }
+  let cfg;
+  try { cfg = await api('GET', '/settings/notifications'); } catch (e) { box.innerHTML = `<p class="muted small">${esc(e.message)}</p>`; return; }
+  const sw = (k, title, desc) => `<label class="switch-row"><span class="grow"><b>${title}</b><span class="muted small">${desc}</span></span>
+    <input type="checkbox" role="switch" data-k="${k}" ${cfg[k] ? 'checked' : ''}></label>`;
+  box.innerHTML = `<div class="settings switches">
+      <label class="switch-row"><span class="grow"><b>Hora da leitura</b><span class="muted small">Todo dia, se você ainda não leu. Depois de dias parado, um chamado para voltar.</span></span>
+        <input type="time" id="rtime" value="${esc(cfg.reminder)}" aria-label="Horário do lembrete"><input type="checkbox" role="switch" data-k="remindRead" ${cfg.remindRead ? 'checked' : ''} aria-label="Lembrete da leitura"></label>
+      ${sw('remindVotd', 'Versículo do dia', 'Ao meio-dia.')}
+      ${sw('remindEvening', 'Insistir à noite', 'Às 20h30, se a leitura do dia ainda não foi feita.')}
+      ${sw('groupActivity', 'Atividade dos grupos', 'Publicações, comentários, notas, quem entrou e quem já leu. Reações, comentários nas suas publicações e chamados para ler chegam sempre.')}
+    </div>
+    <div class="row" style="margin-top:12px"><button class="btn secondary" id="pTest">Enviar um teste</button><button class="btn secondary" id="pOff">Desligar neste aparelho</button></div>`;
+  const save = async patch => {
+    try { cfg = await api('PUT', '/settings/notifications', patch); prefs.reminder = cfg.reminder; savePrefs(); toast('Salvo'); }
+    catch (e) { fail(e); pushSettings(box); }
+  };
+  box.querySelectorAll('[data-k]').forEach(i => (i.onchange = () => save({ [i.dataset.k]: i.checked })));
+  box.querySelector('#rtime').onchange = e => e.target.value && save({ reminder: e.target.value, remindRead: true });
+  box.querySelector('#pTest').onclick = async () => { try { await api('POST', '/push/test'); toast('Enviado. Deve chegar em alguns segundos.'); } catch (e) { fail(e); } };
+  box.querySelector('#pOff').onclick = async () => { await disablePush(); toast('Notificações desligadas neste aparelho'); pushSettings(box); };
 }
 function makeICS(plan) {
   const info = planInfo(plan);

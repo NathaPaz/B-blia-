@@ -38,14 +38,35 @@ A barra de navegação tem **Hoje · Bíblia · Ler · Grupos · Eu**. O botão 
 - **Eu:**
   - **Diário**: um mapa do ano com os dias em que você abriu o app, mais as marcações, anotações e leituras em ordem de data;
   - **Marcos**: 15 conquistas do caminho;
-  - **Ajustes**: aparência Dia, Noite ou Automático, letra, lembrete, uso offline e conta.
+  - **Ajustes**: aparência Dia, Noite ou Automático, letra, notificações no celular, uso offline e conta.
 - **Login com e-mail e senha.** A senha é guardada criptografada (PBKDF2-SHA256), e o login fica bloqueado por 15 minutos depois de 8 tentativas erradas. Em Ajustes você troca o nome e a senha; trocar a senha desconecta os outros aparelhos.
-- Notificações de comentários, encorajamentos e novos membros.
+- **Notificações no celular** (veja a seção abaixo): lembrete da leitura, versículo do dia, insistência à noite e tudo o que acontece nos grupos.
 - **Ainda não tem "esqueci a senha".** Para recuperar a senha por e-mail, é preciso ligar um serviço de envio de e-mails (como o Resend).
 
 **Identidade visual**
 - Cores: fundo linho `#F5F6F1`, texto em tinta `#1D2433`, ações em oliva `#5D6B2E`, links em lápis-lazúli `#2C4A86` e açafrão `#D99A1E` para a perseverança e as marcações. O modo Noite usa azul-noite.
 - Fontes: **Literata** no texto e nos títulos, **IBM Plex Sans** nos botões e menus. As duas ficam dentro do app, em `public/fonts` (licença SIL OFL), e funcionam sem internet.
+
+## Notificações no celular
+
+O app chama a pessoa todos os dias, mesmo fechado. Ela liga as notificações pelo cartão **Deixe o app chamar você para a leitura** (na tela Hoje) ou em **Eu → Ajustes → Notificações no celular**.
+
+**Lembretes (no fuso horário da pessoa, no máximo uma vez por dia cada):**
+- **Hora da leitura**, no horário escolhido (padrão 7h), com o trecho do dia: "Dia 12 de Bíblia em 1 ano: Gênesis 34–36 (15 min)". Só chega se a leitura do dia ainda não foi feita. Depois de 2 dias ou mais sem ler, vira **Sentimos sua falta 🙏**.
+- **Versículo do dia**, ao meio-dia, com o texto.
+- **Ainda dá tempo 🌙**, às 20h30, se a leitura do dia ainda não foi feita, lembrando a sequência de dias.
+
+**Atividade dos grupos (para os outros membros):** publicação no mural, comentário, nota do grupo criada ou editada (no máximo um aviso a cada 30 minutos por nota), quem entrou no grupo e quem já fez a leitura do dia no plano do grupo ("Nathan já fez a leitura do dia 12. E você?").
+
+**Sempre chegam (diretos para a pessoa):** **Chamar para ler** (o botão na aba Pessoas do grupo), reações e comentários nas publicações dela.
+
+Cada pessoa escolhe em Ajustes o horário do lembrete e liga ou desliga cada tipo. O ícone do app mostra o número de avisos não lidos.
+
+**Como funciona por dentro (sem serviço pago e sem configurar nada):**
+- Usa Web Push, o padrão dos navegadores. As chaves (VAPID) são criadas sozinhas no primeiro uso e guardadas no banco. Cada mensagem é criptografada para o aparelho.
+- O `wrangler.toml` liga um agendamento que roda a cada minuto (`[triggers] crons`). Ele manda os lembretes que venceram e esvazia a fila de envio (`push_queue`). Parte das notificações sai na hora, o resto em até 1 minuto. Isso respeita os limites do plano grátis do Cloudflare.
+- No iPhone, as notificações só funcionam no app instalado na Tela de Início, com iOS 16.4 ou mais novo. No Android funcionam no Chrome e no app instalado.
+- Código: `src/push.js` (envio), `src/reminders.js` (lembretes), `public/js/push.js` (ativar no aparelho) e `public/sw.js` (mostrar a notificação e abrir a tela certa ao tocar).
 
 ## Só como app (instalado)
 
@@ -69,11 +90,14 @@ public/                 site (o que o navegador baixa)
   js/reader.js           leitor, destaques, anotações, imagem do versículo
   js/path.js             a faixa dos 66 livros (o caminho)
   js/notes.js            notas pessoais e do grupo (editor, versículos recolhidos)
+  js/push.js             ativar as notificações neste aparelho
   js/views-*.js          telas (Hoje, Planos, Bíblia, Grupos, Eu)
   fonts/                 Literata e IBM Plex Sans (SIL OFL)
   data/                 texto bíblico (Bíblia Livre) + índice dos livros
 src/worker.js           entrada do Worker: /api/* vai para a API, o resto é o site
 src/api.js              API (login com e-mail e senha, planos, marcações, grupos, notificações)
+src/push.js             envio das notificações no celular (Web Push, chaves, fila)
+src/reminders.js        lembretes agendados (leitura, versículo do dia, noite)
 schema.sql              tabelas do banco D1 (banco novo)
 migrations/             atualizações para um banco que já existe
 wrangler.toml           configuração do Cloudflare Worker (site e banco D1)

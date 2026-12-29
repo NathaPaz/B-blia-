@@ -171,3 +171,12 @@ CREATE TABLE IF NOT EXISTS docs (
 );
 CREATE INDEX IF NOT EXISTS idx_docs_owner ON docs(owner_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_docs_community ON docs(community_id, updated_at);
+
+-- notificações no celular (Web Push): chaves, aparelhos inscritos, preferências, fila e registro dos lembretes
+CREATE TABLE IF NOT EXISTS app_keys ( name TEXT PRIMARY KEY, value TEXT NOT NULL );
+CREATE TABLE IF NOT EXISTS push_subs ( endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at INTEGER NOT NULL, last_ok INTEGER );
+CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subs(user_id);
+CREATE TABLE IF NOT EXISTS user_settings ( user_id TEXT PRIMARY KEY, tz TEXT NOT NULL DEFAULT 'America/Sao_Paulo', reminder TEXT NOT NULL DEFAULT '07:00', remind_read INTEGER NOT NULL DEFAULT 1, remind_votd INTEGER NOT NULL DEFAULT 1, remind_evening INTEGER NOT NULL DEFAULT 1, group_activity INTEGER NOT NULL DEFAULT 1, active_plan TEXT, updated_at INTEGER NOT NULL );
+CREATE TABLE IF NOT EXISTS push_queue ( id TEXT PRIMARY KEY, user_id TEXT NOT NULL, tag TEXT, payload TEXT NOT NULL, created_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0 );
+CREATE INDEX IF NOT EXISTS idx_push_queue_time ON push_queue(created_at);
+CREATE TABLE IF NOT EXISTS push_log ( user_id TEXT NOT NULL, kind TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (user_id, kind, day) );

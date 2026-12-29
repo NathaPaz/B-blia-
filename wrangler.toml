@@ -14,3 +14,8 @@ binding = "DB"
 database_name = "biblia"
 # Sem database_id: no primeiro deploy o Cloudflare cria o banco "biblia" sozinho.
 # As tabelas são criadas pelo próprio app (src/schema.js) na primeira requisição.
+
+# Notificações no celular: a cada minuto o Worker manda os lembretes que venceram
+# (hora da leitura, versículo do dia, "ainda dá tempo") e esvazia a fila de envios.
+[triggers]
+crons = ["* * * * *"]

@@ -1,8 +1,8 @@
 // Service worker: funciona offline. Mude VERSION a cada nova publicação.
-const VERSION = 'v11';
+const VERSION = 'v12';
 const SHELL = `shell-${VERSION}`;
 const DATA = 'biblia-dados-v1'; // texto bíblico (não muda entre versões do app)
-const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/plans.js', 'js/core.js', 'js/reader.js', 'js/views-home.js', 'js/views-plans.js', 'js/views-bible.js', 'js/views-community.js', 'js/views-you.js', 'js/path.js', 'js/install.js', 'js/notes.js', 'fonts/literata-latin-opsz-normal.woff2', 'fonts/literata-latin-opsz-italic.woff2', 'fonts/ibm-plex-sans-latin-400-normal.woff2', 'fonts/ibm-plex-sans-latin-500-normal.woff2', 'fonts/ibm-plex-sans-latin-600-normal.woff2', 'data/books.json',
+const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/plans.js', 'js/core.js', 'js/reader.js', 'js/views-home.js', 'js/views-plans.js', 'js/views-bible.js', 'js/views-community.js', 'js/views-you.js', 'js/path.js', 'js/install.js', 'js/notes.js', 'js/push.js', 'icons/badge-96.png', 'fonts/literata-latin-opsz-normal.woff2', 'fonts/literata-latin-opsz-italic.woff2', 'fonts/ibm-plex-sans-latin-400-normal.woff2', 'fonts/ibm-plex-sans-latin-500-normal.woff2', 'fonts/ibm-plex-sans-latin-600-normal.woff2', 'data/books.json',
   'manifest.webmanifest', 'privacidade.html', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -33,4 +33,42 @@ self.addEventListener('fetch', e => {
     if (res.ok) { const copy = res.clone(); caches.open(SHELL).then(c => c.put(e.request, copy)); }
     return res;
   }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html'))));
+});
+
+/* ---------- notificações no celular ---------- */
+self.addEventListener('push', e => {
+  let m = {};
+  try { m = e.data ? e.data.json() : {}; } catch { m = { body: e.data && e.data.text() }; }
+  const title = m.title || 'Bíblia';
+  e.waitUntil(Promise.all([
+    self.registration.showNotification(title, {
+      body: m.body || '', tag: m.tag, renotify: !!m.tag, data: { url: m.url || './' },
+      icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', lang: 'pt-BR',
+    }),
+    typeof m.badge === 'number' && self.navigator.setAppBadge ? (m.badge > 0 ? self.navigator.setAppBadge(m.badge) : self.navigator.clearAppBadge()).catch(() => {}) : null,
+  ]));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const target = new URL(e.notification.data?.url || './', self.registration.scope).href;
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const w of wins) {
+      if (w.url.startsWith(self.registration.scope)) {
+        await w.focus();
+        try { await w.navigate(target); } catch { w.postMessage({ go: new URL(target).hash }); }
+        return;
+      }
+    }
+    await self.clients.openWindow(target);
+  })());
+});
+// o navegador trocou a inscrição: avisa o servidor com a nova
+self.addEventListener('pushsubscriptionchange', e => {
+  e.waitUntil((async () => {
+    const { publicKey } = await fetch('api/push/key').then(r => r.json());
+    const key = Uint8Array.from(atob(publicKey.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((publicKey.length + 3) % 4)), c => c.charCodeAt(0));
+    const sub = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    await fetch('api/push/subscribe', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json', 'x-app': 'biblia' }, body: JSON.stringify({ subscription: sub.toJSON() }) });
+  })().catch(() => {}));
 });

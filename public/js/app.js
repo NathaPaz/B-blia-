@@ -10,6 +10,7 @@ import { viewYou, viewMilestones, viewSettings, viewNotesTab } from './views-you
 import { viewNote } from './notes.js';
 import { ribbonHTML } from './path.js';
 import { shouldGate, viewInstall } from './install.js';
+import { syncPush } from './push.js';
 
 const OLD_KEY = 'biblia-planos-v1'; // versão antiga (planos só no aparelho)
 
@@ -85,6 +86,7 @@ async function startDay() {
     try { await api('POST', '/activity', { date: today }); prefs.lastActivity = today; savePrefs(); } catch {}
   }
   await Promise.all([loadStats(), loadUnread()]);
+  syncPush();
 }
 
 /* ---------- rotas ---------- */
@@ -135,4 +137,8 @@ S.render = render;
 addEventListener('hashchange', () => render());
 render();
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  // toque numa notificação com o app já aberto: vai para a tela certa
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data?.go) location.hash = e.data.go; });
+}

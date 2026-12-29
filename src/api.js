@@ -2,6 +2,8 @@
 // Login comum: e-mail e senha (guardada com PBKDF2-SHA256).
 // Banco: binding D1 chamado DB.
 
+import { vapid, rememberSite, enqueue, drain } from './push.js';
+
 const BOOKS = 'GEN EXO LEV NUM DEU JOS JDG RUT 1SA 2SA 1KI 2KI 1CH 2CH EZR NEH EST JOB PSA PRO ECC SNG ISA JER LAM EZK DAN HOS JOL AMO OBA JON MIC NAM HAB ZEP HAG ZEC MAL MAT MRK LUK JHN ACT ROM 1CO 2CO GAL EPH PHP COL 1TH 2TH 1TI 2TI TIT PHM HEB JAS 1PE 2PE 1JN 2JN 3JN JUD REV'.split(' ');
 const COLORS = ['yellow', 'green', 'blue', 'pink', 'orange', 'purple'];
 const SESSION_DAYS = 60;
@@ -248,6 +250,10 @@ route('DELETE', '/me', async ({ env, user }) => {
     env.DB.prepare('DELETE FROM activity_days WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM votd_likes WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM notifications WHERE user_id = ? OR actor_id = ?').bind(u, u),
+    env.DB.prepare('DELETE FROM push_subs WHERE user_id = ?').bind(u),
+    env.DB.prepare('DELETE FROM push_queue WHERE user_id = ?').bind(u),
+    env.DB.prepare('DELETE FROM push_log WHERE user_id = ?').bind(u),
+    env.DB.prepare('DELETE FROM user_settings WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM login_attempts WHERE key = ?').bind('email:' + user.email),
     env.DB.prepare('DELETE FROM users WHERE id = ?').bind(u),
   ]);
@@ -285,11 +291,20 @@ route('DELETE', '/plans/:id', async ({ env, user, params }) => {
   ]);
   return json({ ok: true });
 });
-route('PUT', '/plans/:id/days/:day', async ({ env, user, body, params }) => {
+route('PUT', '/plans/:id/days/:day', async ({ env, ctx, user, body, params }) => {
   const p = await ownPlan(env, user, params.id);
   const day = int(+params.day, 0, p.days - 1, 'dia');
-  if (body.done) await env.DB.prepare('INSERT OR IGNORE INTO plan_days (plan_id, day, done_at) VALUES (?, ?, ?)').bind(p.id, day, now()).run();
-  else await env.DB.prepare('DELETE FROM plan_days WHERE plan_id = ? AND day = ?').bind(p.id, day).run();
+  if (body.done) {
+    const r = await env.DB.prepare('INSERT OR IGNORE INTO plan_days (plan_id, day, done_at) VALUES (?, ?, ?)').bind(p.id, day, now()).run();
+    // plano do grupo: avisa os outros membros (uma vez por dia por pessoa)
+    if (p.community_id && r.meta?.changes) {
+      const recent = await env.DB.prepare("SELECT 1 AS x FROM notifications WHERE type = 'read' AND actor_id = ? AND community_id = ? AND created_at > ? LIMIT 1").bind(user.id, p.community_id, now() - 18 * 3600000).first();
+      if (!recent) await groupNews(env, ctx, {
+        community: p.community_id, actor: user.id, type: 'read', text: `Dia ${day + 1}`,
+        msg: { title: await groupName(env, p.community_id), body: `${user.name} já fez a leitura do dia ${day + 1}. E você? 📖`, url: `#/comunidade/${p.community_id}`, tag: groupTag(p.community_id) },
+      });
+    }
+  } else await env.DB.prepare('DELETE FROM plan_days WHERE plan_id = ? AND day = ?').bind(p.id, day).run();
   return json({ ok: true });
 });
 // Importa planos que estavam salvos só no aparelho (versão antiga do app)
@@ -385,13 +400,16 @@ route('GET', '/invites/:code', async ({ env, params }) => {
     .bind(String(params.code).toUpperCase()).first();
   return c ? json(c) : fail(404, 'Convite inválido ou expirado');
 }, { auth: false });
-route('POST', '/communities/join', async ({ env, user, body }) => {
+route('POST', '/communities/join', async ({ env, ctx, user, body }) => {
   const code = str(body.code, 12, { required: true, name: 'Código' }).toUpperCase();
   const c = await env.DB.prepare('SELECT * FROM communities WHERE invite_code = ?').bind(code).first();
   if (!c) fail(404, 'Código não encontrado');
   const already = await membership(env, c.id, user.id);
   await joinCommunity(env, c, user);
-  if (!already && c.owner_id !== user.id) await notify(env, { to: c.owner_id, actor: user.id, type: 'join', community: c.id });
+  if (!already) await groupNews(env, ctx, {
+    community: c.id, actor: user.id, type: 'join',
+    msg: { title: c.name, body: `${user.name} entrou no grupo. Dê as boas-vindas no mural 👋`, url: `#/comunidade/${c.id}`, tag: groupTag(c.id) },
+  });
   return json({ id: c.id });
 });
 route('GET', '/communities/:id', async ({ env, user, params, url }) => {
@@ -481,7 +499,7 @@ route('GET', '/communities/:id/posts', async ({ env, user, params, url }) => {
     WHERE p.community_id = ? AND p.created_at < ? ORDER BY p.created_at DESC LIMIT 20`).bind(params.id, before).all()).results;
   return json(await withExtras(env, posts));
 });
-route('POST', '/communities/:id/posts', async ({ env, user, body, params }) => {
+route('POST', '/communities/:id/posts', async ({ env, ctx, user, body, params }) => {
   await requireMember(env, params.id, user);
   const text = str(body.text, 3000, { name: 'Mensagem' });
   let v = null;
@@ -496,6 +514,10 @@ route('POST', '/communities/:id/posts', async ({ env, user, body, params }) => {
   const p = { id: uid(), created_at: now() };
   await env.DB.prepare('INSERT INTO posts (id, community_id, user_id, text, verse_book, verse_chapter, verse_from, verse_to, verse_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(p.id, params.id, user.id, text, v?.book ?? null, v?.chapter ?? null, v?.from ?? null, v?.to ?? null, v?.text ?? null, p.created_at).run();
+  await groupNews(env, ctx, {
+    community: params.id, actor: user.id, type: 'post', post: p.id, text: cut(text || v.text, 140),
+    msg: { title: await groupName(env, params.id), body: text ? `${user.name}: ${cut(text)}` : `${user.name} compartilhou um versículo: “${cut(v.text, 90)}”`, url: `#/comunidade/${params.id}`, tag: groupTag(params.id) },
+  });
   return json({ id: p.id });
 });
 async function postWithRole(env, user, postId) {
@@ -515,15 +537,23 @@ route('DELETE', '/posts/:id', async ({ env, user, params }) => {
   ]);
   return json({ ok: true });
 });
-route('POST', '/posts/:id/comments', async ({ env, user, body, params }) => {
+route('POST', '/posts/:id/comments', async ({ env, ctx, user, body, params }) => {
   const { p } = await postWithRole(env, user, params.id);
   const text = str(body.text, 1000, { required: true, name: 'Comentário' });
   const c = { id: uid(), created_at: now() };
   await env.DB.prepare('INSERT INTO comments (id, post_id, user_id, text, created_at) VALUES (?, ?, ?, ?, ?)').bind(c.id, p.id, user.id, text, c.created_at).run();
-  if (p.user_id !== user.id) await notify(env, { to: p.user_id, actor: user.id, type: 'comment', community: p.community_id, post: p.id, text: text.slice(0, 140) });
+  const gname = await groupName(env, p.community_id);
+  if (p.user_id !== user.id) {
+    await notify(env, { to: p.user_id, actor: user.id, type: 'comment', community: p.community_id, post: p.id, text: text.slice(0, 140) });
+    await pushNow(env, ctx, [p.user_id], { title: gname, body: `${user.name} comentou na sua publicação: ${cut(text)}`, url: `#/comunidade/${p.community_id}`, tag: groupTag(p.community_id), urgency: 'high' });
+  }
+  await groupNews(env, ctx, {
+    community: p.community_id, actor: user.id, type: 'gcomment', post: p.id, text: text.slice(0, 140), exclude: [p.user_id],
+    msg: { title: gname, body: `${user.name} comentou: ${cut(text)}`, url: `#/comunidade/${p.community_id}`, tag: groupTag(p.community_id) },
+  });
   return json({ id: c.id, post_id: p.id, user_id: user.id, text, created_at: c.created_at, author_name: user.name, author_picture: user.picture });
 });
-route('PUT', '/posts/:id/reaction', async ({ env, user, body, params }) => {
+route('PUT', '/posts/:id/reaction', async ({ env, ctx, user, body, params }) => {
   const { p } = await postWithRole(env, user, params.id);
   const emoji = body.emoji ?? null;
   if (emoji !== null && !REACTIONS.includes(emoji)) fail(400, 'Reação inválida');
@@ -535,6 +565,10 @@ route('PUT', '/posts/:id/reaction', async ({ env, user, body, params }) => {
       .bind(uid(), p.user_id, user.id, 'reaction', p.community_id, p.id, (emoji + ' ' + (p.text || p.verse_text || '')).slice(0, 140), now()));
   } else stmts.push(env.DB.prepare('DELETE FROM reactions WHERE post_id = ? AND user_id = ?').bind(p.id, user.id));
   await env.DB.batch(stmts);
+  if (emoji && p.user_id !== user.id) await pushNow(env, ctx, [p.user_id], {
+    title: await groupName(env, p.community_id), body: `${user.name} reagiu ${emoji} à sua publicação: “${cut(p.text || p.verse_text, 80)}”`,
+    url: `#/comunidade/${p.community_id}`, tag: 'r' + p.id.replace(/-/g, '').slice(0, 30),
+  });
   const rows = (await env.DB.prepare('SELECT r.user_id, r.emoji, u.name FROM reactions r JOIN users u ON u.id = r.user_id WHERE r.post_id = ? ORDER BY r.created_at').bind(p.id).all()).results;
   return json({ reactions: rows });
 });
@@ -552,6 +586,99 @@ async function notify(env, { to, actor, type, community = null, post = null, tex
   await env.DB.prepare('INSERT INTO notifications (id, user_id, actor_id, type, community_id, post_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(uid(), to, actor, type, community, post, text, now()).run();
 }
+const cut = (t, n = 110) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+// Roda depois de responder ao app (o envio não deixa a tela esperando)
+function later(ctx, job) {
+  const p = (async () => { try { await job(); } catch (e) { console.error('push', e); } })();
+  if (ctx?.waitUntil) ctx.waitUntil(p);
+  return p;
+}
+// Notificação no celular: direta (para uma pessoa) ou de atividade do grupo (respeita quem desligou)
+async function pushNow(env, ctx, userIds, msg, { group = false } = {}) {
+  return later(ctx, async () => {
+    let ids = [...new Set(userIds)].filter(Boolean);
+    if (group && ids.length) {
+      const off = new Set((await env.DB.prepare(`SELECT user_id FROM user_settings WHERE group_activity = 0 AND user_id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all()).results.map(r => r.user_id));
+      ids = ids.filter(id => !off.has(id));
+    }
+    if (await enqueue(env, ids, msg)) await drain(env, 6);
+  });
+}
+// Atividade no grupo: aviso no app para todos os membros (menos quem fez) + notificação no celular
+async function groupNews(env, ctx, { community, actor, type, post = null, text = null, exclude = [], msg }) {
+  const members = (await env.DB.prepare('SELECT user_id FROM members WHERE community_id = ?').bind(community).all()).results
+    .map(r => r.user_id).filter(u => u !== actor && !exclude.includes(u));
+  if (!members.length) return;
+  await env.DB.batch(members.map(u => env.DB.prepare('INSERT INTO notifications (id, user_id, actor_id, type, community_id, post_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(uid(), u, actor, type, community, post, text, now())));
+  await pushNow(env, ctx, members, msg, { group: true });
+}
+const groupName = async (env, id) => (await env.DB.prepare('SELECT name FROM communities WHERE id = ?').bind(id).first())?.name || 'Grupo';
+const groupTag = id => 'g' + String(id).replace(/-/g, '');
+
+/* ---------- notificações no celular: inscrição e preferências ---------- */
+const SETTINGS_DEFAULT = { tz: 'America/Sao_Paulo', reminder: '07:00', remind_read: 1, remind_votd: 1, remind_evening: 1, group_activity: 1, active_plan: null };
+async function getSettings(env, userId) {
+  const row = await env.DB.prepare('SELECT * FROM user_settings WHERE user_id = ?').bind(userId).first();
+  return { ...SETTINGS_DEFAULT, ...(row || {}) };
+}
+const validTz = tz => { try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true; } catch { return false; } };
+async function saveSettings(env, userId, patch) {
+  const cur = await getSettings(env, userId);
+  const next = { ...cur };
+  if (patch.tz !== undefined && typeof patch.tz === 'string' && patch.tz.length < 60 && validTz(patch.tz)) next.tz = patch.tz;
+  if (patch.reminder !== undefined) {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.reminder))) fail(400, 'Horário inválido');
+    next.reminder = patch.reminder;
+  }
+  for (const k of ['remind_read', 'remind_votd', 'remind_evening', 'group_activity']) if (patch[k] !== undefined) next[k] = patch[k] ? 1 : 0;
+  if (patch.active_plan !== undefined) next.active_plan = typeof patch.active_plan === 'string' ? patch.active_plan.slice(0, 64) : null;
+  await env.DB.prepare(`INSERT INTO user_settings (user_id, tz, reminder, remind_read, remind_votd, remind_evening, group_activity, active_plan, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET tz = excluded.tz, reminder = excluded.reminder, remind_read = excluded.remind_read, remind_votd = excluded.remind_votd,
+    remind_evening = excluded.remind_evening, group_activity = excluded.group_activity, active_plan = excluded.active_plan, updated_at = excluded.updated_at`)
+    .bind(userId, next.tz, next.reminder, next.remind_read, next.remind_votd, next.remind_evening, next.group_activity, next.active_plan, now()).run();
+  return next;
+}
+const settingsOut = (s, devices) => ({ reminder: s.reminder, remindRead: !!s.remind_read, remindVotd: !!s.remind_votd, remindEvening: !!s.remind_evening, groupActivity: !!s.group_activity, tz: s.tz, devices });
+route('GET', '/push/key', async ({ env }) => json({ publicKey: (await vapid(env)).publicKey }), { auth: false });
+route('POST', '/push/subscribe', async ({ env, url, user, body }) => {
+  const sub = body.subscription || {};
+  const endpoint = str(sub.endpoint, 1000, { required: true, name: 'Endereço' });
+  const devLocal = ['127.0.0.1', 'localhost'].includes(url.hostname) && /^http:\/\/127\.0\.0\.1:\d+\//.test(endpoint); // só para testes locais
+  if (!/^https:\/\//.test(endpoint) && !devLocal) fail(400, 'Endereço inválido');
+  const p256dh = str(sub.keys?.p256dh, 200, { required: true, name: 'Chave' }), auth = str(sub.keys?.auth, 100, { required: true, name: 'Chave' });
+  if (!/^[A-Za-z0-9_-]+={0,2}$/.test(p256dh) || !/^[A-Za-z0-9_-]+={0,2}$/.test(auth)) fail(400, 'Chave inválida');
+  await env.DB.prepare(`INSERT INTO push_subs (endpoint, user_id, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth`).bind(endpoint, user.id, p256dh, auth, now()).run();
+  // no máximo 10 aparelhos por pessoa: os mais antigos saem
+  await env.DB.prepare('DELETE FROM push_subs WHERE user_id = ? AND endpoint NOT IN (SELECT endpoint FROM push_subs WHERE user_id = ? ORDER BY created_at DESC LIMIT 10)').bind(user.id, user.id).run();
+  await rememberSite(env, url.origin);
+  const s = await saveSettings(env, user.id, { tz: body.tz, active_plan: body.activePlan });
+  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ?').bind(user.id).first();
+  return json(settingsOut(s, n.n));
+});
+route('POST', '/push/unsubscribe', async ({ env, user, body }) => {
+  await env.DB.prepare('DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?').bind(String(body.endpoint || ''), user.id).run();
+  return json({ ok: true });
+});
+route('GET', '/settings/notifications', async ({ env, user }) => {
+  const [s, n] = await Promise.all([getSettings(env, user.id), env.DB.prepare('SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ?').bind(user.id).first()]);
+  return json(settingsOut(s, n.n));
+});
+route('PUT', '/settings/notifications', async ({ env, user, body }) => {
+  const s = await saveSettings(env, user.id, {
+    reminder: body.reminder, tz: body.tz, active_plan: body.activePlan,
+    remind_read: body.remindRead, remind_votd: body.remindVotd, remind_evening: body.remindEvening, group_activity: body.groupActivity,
+  });
+  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ?').bind(user.id).first();
+  return json(settingsOut(s, n.n));
+});
+route('POST', '/push/test', async ({ env, ctx, user }) => {
+  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ?').bind(user.id).first();
+  if (!n.n) fail(400, 'Este aparelho ainda não está com as notificações ligadas');
+  await pushNow(env, ctx, [user.id], { title: 'Notificações ligadas ✅', body: 'É assim que o app vai chamar você para a leitura.', url: '#/', tag: 'teste' });
+  return json({ ok: true, devices: n.n });
+});
 route('GET', '/notifications', async ({ env, user }) => {
   const rows = (await env.DB.prepare(`
     SELECT n.*, u.name AS actor_name, u.picture AS actor_picture, c.name AS community_name
@@ -565,7 +692,7 @@ route('POST', '/notifications/read', async ({ env, user }) => {
 });
 const ENCOURAGE = ['🙏 Estou orando por você!', '💪 Continue firme na leitura!', '❤️ Deus abençoe seu dia!', '🔥 Que bom ver você lendo a Palavra!', '🤝 Vamos juntos até o fim do plano!'];
 route('GET', '/encouragements', async () => json(ENCOURAGE), { auth: false });
-route('POST', '/communities/:id/encourage/:uid', async ({ env, user, body, params }) => {
+route('POST', '/communities/:id/encourage/:uid', async ({ env, ctx, user, body, params }) => {
   await requireMember(env, params.id, user);
   if (params.uid === user.id) fail(400, 'Escolha outra pessoa');
   if (!(await membership(env, params.id, params.uid))) fail(404, 'Membro não encontrado');
@@ -574,6 +701,7 @@ route('POST', '/communities/:id/encourage/:uid', async ({ env, user, body, param
     .bind(user.id, params.uid, now() - 3600000).first();
   if (recent.n >= 3) fail(429, 'Você já encorajou essa pessoa várias vezes na última hora');
   await notify(env, { to: params.uid, actor: user.id, type: 'encourage', community: params.id, text: msg });
+  await pushNow(env, ctx, [params.uid], { title: `${user.name} chamou você para ler 📖`, body: msg, url: '#/', tag: 'chamado' + user.id.replace(/-/g, '').slice(0, 20), urgency: 'high' });
   return json({ ok: true });
 });
 
@@ -726,7 +854,7 @@ route('GET', '/docs/:id', async ({ env, user, params }) => {
     updatedAt: d.updated_at, updatedBy: by?.name || null, canDelete: d.owner_id === user.id || m?.role === 'owner' });
 });
 // base = updatedAt que o aparelho tinha; se alguém salvou depois, devolve 409 com a versão nova
-route('PATCH', '/docs/:id', async ({ env, user, body, params }) => {
+route('PATCH', '/docs/:id', async ({ env, ctx, user, body, params }) => {
   const { d } = await docAccess(env, user, params.id);
   const text = await cleanBody(body.body);
   if (body.base && d.updated_at > body.base && d.updated_by !== user.id) {
@@ -735,10 +863,22 @@ route('PATCH', '/docs/:id', async ({ env, user, body, params }) => {
   }
   const t = Math.max(now(), d.updated_at + 1);
   await env.DB.prepare('UPDATE docs SET body = ?, title = ?, updated_at = ?, updated_by = ? WHERE id = ?').bind(text, docMeta(text).title, t, user.id, d.id).run();
+  await docNews(env, ctx, user, d, docMeta(text).title);
   return json({ updatedAt: t });
 });
+// avisa o grupo que a nota mudou (no máximo uma vez a cada 30 minutos por pessoa e nota)
+async function docNews(env, ctx, user, d, title) {
+  if (!d.community_id || !title) return;
+  const recent = await env.DB.prepare("SELECT 1 AS x FROM notifications WHERE type = 'doc' AND post_id = ? AND actor_id = ? AND created_at > ? LIMIT 1").bind(d.id, user.id, now() - 30 * 60000).first();
+  if (recent) return;
+  const fresh = now() - d.created_at < 15 * 60000 && d.owner_id === user.id;
+  await groupNews(env, ctx, {
+    community: d.community_id, actor: user.id, type: 'doc', post: d.id, text: (fresh ? 'criou|' : 'editou|') + cut(title, 100),
+    msg: { title: await groupName(env, d.community_id), body: `${user.name} ${fresh ? 'criou' : 'editou'} a nota “${cut(title, 80)}”`, url: `#/nota/${d.id}`, tag: groupTag(d.community_id) },
+  });
+}
 // acrescenta um versículo no fim da nota (usado pela leitura, sem sobrescrever o que outros escreveram)
-route('POST', '/docs/:id/verse', async ({ env, user, body, params }) => {
+route('POST', '/docs/:id/verse', async ({ env, ctx, user, body, params }) => {
   const { d } = await docAccess(env, user, params.id);
   const b = book(body.book), c = int(body.chapter, 1, 150, 'capítulo'), v1 = int(body.from, 1, 176, 'versículo'), v2 = int(body.to ?? body.from, v1, 176, 'versículo');
   const ref = `${b}.${c}.${v1}${v2 > v1 ? '-' + v2 : ''}`;
@@ -748,6 +888,7 @@ route('POST', '/docs/:id/verse', async ({ env, user, body, params }) => {
   if (text.length > 200000) fail(413, 'A nota ficou grande demais');
   const t = Math.max(now(), d.updated_at + 1);
   await env.DB.prepare('UPDATE docs SET body = ?, title = ?, updated_at = ?, updated_by = ? WHERE id = ?').bind(text, docMeta(text).title, t, user.id, d.id).run();
+  await docNews(env, ctx, user, d, docMeta(text).title);
   return json({ updatedAt: t });
 });
 route('DELETE', '/docs/:id', async ({ env, user, params }) => {
@@ -758,7 +899,7 @@ route('DELETE', '/docs/:id', async ({ env, user, params }) => {
 });
 
 /* ---------- entrada ---------- */
-export async function onRequest({ request, env }) {
+export async function onRequest({ request, env, ctx }) {
   try {
     if (!env.DB) fail(500, 'Banco D1 não configurado (binding DB)');
     const url = new URL(request.url);
@@ -779,7 +920,7 @@ export async function onRequest({ request, env }) {
         try { body = text ? JSON.parse(text) : {}; } catch { fail(400, 'JSON inválido'); }
         if (typeof body !== 'object' || body === null) fail(400, 'JSON inválido');
       }
-      return await r.handler({ request, env, url, user, body, params: m.groups || {} });
+      return await r.handler({ request, env, ctx, url, user, body, params: m.groups || {} });
     }
     fail(404, 'Não encontrado');
   } catch (e) {
