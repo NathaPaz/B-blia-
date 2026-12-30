@@ -57,7 +57,7 @@ h1, h2, h3, .display { font-family: var(--serif); font-weight: 600; letter-spaci
 .icon-btn.small { padding: 4px; } .icon-btn.small svg { width: 16px; height: 16px; }
 
 /* ----- navegação: Hoje · Bíblia · Ler · Grupos · Eu ----- */
-.tabbar { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; display: flex; align-items: flex-end; justify-content: space-around;
+.tabbar { position: fixed; z-index: 30; left: 0; right: 0; bottom: calc(0px - var(--vvfix, 0px)); display: flex; align-items: flex-end; justify-content: space-around;
   padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--rule); }
 .tabbar a { position: relative; flex: 1; max-width: 110px; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 0 4px; font-size: 12px; font-weight: 500; color: var(--muted); }
 .tabbar svg { width: 25px; height: 25px; }
@@ -235,7 +235,7 @@ mark { background: linear-gradient(transparent 55%, color-mix(in srgb, var(--saf
 .chapter-grid a.read { background: color-mix(in srgb, var(--c) 18%, var(--surface)); border-color: color-mix(in srgb, var(--c) 40%, var(--rule)); }
 
 /* barra de seleção de versículos */
-.sel-bar { position: fixed; z-index: 35; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--rule); box-shadow: 0 -10px 30px rgba(0, 0, 0, .12);
+.sel-bar { position: fixed; z-index: 35; left: 0; right: 0; bottom: calc(0px - var(--vvfix, 0px)); background: var(--surface); border-top: 1px solid var(--rule); box-shadow: 0 -10px 30px rgba(0, 0, 0, .12);
   padding: 12px 18px calc(14px + env(safe-area-inset-bottom)); animation: up .18s ease-out; }
 .sel-bar > * { max-width: 620px; margin-left: auto; margin-right: auto; }
 @keyframes up { from { transform: translateY(30px); opacity: 0; } }
@@ -440,7 +440,8 @@ mark.m-yellow { background: #f6dc7a; } mark.m-green { background: #cfe3a6; } mar
 .vchip-text sup { font-family: var(--sans); font-size: .6em; color: var(--olive); font-weight: 600; margin: 0 2px; }
 .vchip-open { display: block; margin-top: 8px; font-family: var(--sans); font-size: 13.5px; color: var(--lapis); }
 .note-tools { position: fixed; z-index: 32; left: 0; right: 0; bottom: calc(72px + env(safe-area-inset-bottom)); transition: bottom .15s; }
-body.editing .tabbar { display: none; }
+body.editing .tabbar, body.typing .tabbar { display: none; }
+body.typing { padding-bottom: 24px; }
 body.fmt-open .note-editor { padding-bottom: 440px; }
 body.editing .note-tools { bottom: var(--kb, 0px); }
 .fmt-bar { display: flex; align-items: center; justify-content: space-between; gap: 2px; max-width: 620px; margin: 0 auto; padding: 6px 10px; background: var(--surface); border-top: 1px solid var(--rule); }
@@ -515,7 +516,7 @@ body.editing .fmt-bar { padding-bottom: max(6px, env(safe-area-inset-bottom)); }
   main { max-width: 760px; padding: 36px 40px 48px; }
   .topbar { padding: 12px 24px; }
   .topbar:not([hidden]) ~ main { padding-top: 18px; }
-  .tabbar { top: 0; right: auto; width: var(--side); flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 2px;
+  .tabbar { top: 0; bottom: 0; right: auto; width: var(--side); flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 2px;
     padding: 26px 14px 20px; border-top: 0; border-right: 1px solid var(--rule); }
   .tabbar a { flex: none; max-width: none; flex-direction: row; gap: 14px; padding: 10px 14px; border-radius: 10px; font-size: 15.5px; }
   .tabbar a:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); }

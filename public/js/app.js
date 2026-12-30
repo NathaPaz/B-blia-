@@ -137,6 +137,39 @@ S.render = render;
 addEventListener('hashchange', () => render());
 render();
 
+/* iPhone: as barras presas embaixo (menu, barra do versículo) às vezes "sobem" e ficam no meio da tela
+   depois que o teclado fecha ou durante a rolagem. Aqui elas acompanham a área que está de fato visível,
+   e o menu some enquanto a pessoa digita (como nos apps do celular). */
+(() => {
+  const vv = window.visualViewport;
+  const root = document.documentElement;
+  const typingEl = el => el && (el.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select') || el.isContentEditable);
+  const touch = matchMedia('(pointer: coarse)').matches;
+  let raf = 0;
+  const fix = () => {
+    raf = 0;
+    if (!vv) return;
+    // quanto a parte de baixo da tela visível está abaixo (positivo) ou acima (negativo) da base da página
+    const gap = Math.round(vv.offsetTop + vv.height - innerHeight);
+    root.style.setProperty('--vvfix', (document.body.classList.contains('typing') ? 0 : gap) + 'px');
+  };
+  const queue = () => { if (!raf) raf = requestAnimationFrame(fix); };
+  if (vv) { vv.addEventListener('resize', queue); vv.addEventListener('scroll', queue); }
+  addEventListener('scroll', queue, { passive: true });
+  addEventListener('resize', queue);
+  if (touch) {
+    document.addEventListener('focusin', e => { if (typingEl(e.target)) { document.body.classList.add('typing'); queue(); } });
+    document.addEventListener('focusout', () => setTimeout(() => {
+      if (typingEl(document.activeElement)) return;
+      document.body.classList.remove('typing');
+      // faz o iPhone recalcular a tela depois que o teclado fecha
+      window.scrollTo(window.scrollX, window.scrollY);
+      queue(); setTimeout(queue, 350);
+    }, 60));
+  }
+  fix();
+})();
+
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
   // toque numa notificação com o app já aberto: vai para a tela certa
