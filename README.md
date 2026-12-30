@@ -68,16 +68,22 @@ Cada pessoa escolhe em Ajustes o horário do lembrete e liga ou desliga cada tip
 - No iPhone, as notificações só funcionam no app instalado na Tela de Início, com iOS 16.4 ou mais novo. No Android funcionam no Chrome e no app instalado.
 - Código: `src/push.js` (envio), `src/reminders.js` (lembretes), `public/js/push.js` (ativar no aparelho) e `public/sw.js` (mostrar a notificação e abrir a tela certa ao tocar).
 
-## Só como app (instalado)
+## Celular pelo app, computador pelo site
 
-Quem abre o endereço pelo navegador **não usa o app no site**: vê a tela **Instale o app Bíblia**, com as instruções do próprio aparelho.
+**No celular e no tablet**, quem abre o endereço pelo navegador **não usa o app no site**: vê a tela **Instale o app Bíblia**, com as instruções do próprio aparelho.
 - **iPhone e iPad:** Compartilhar → Adicionar à Tela de Início. Se o link foi aberto dentro do WhatsApp ou do Instagram, a tela pede para abrir no Safari antes.
 - **Android:** o botão **Instalar o app** (no Chrome), ou os passos pelo menu do Chrome, do Samsung Internet ou do Firefox. Se o link foi aberto dentro de outro app, a tela pede para abrir no Chrome antes.
-- **Computador:** mostra um QR code para abrir no celular.
 
 Se a pessoa chegou por um **convite de grupo**, a tela mostra o código para ela usar depois de instalar.
 
-Depois de instalado, o app abre normalmente, em tela cheia. As exceções são os testes no computador (`localhost`) e a prévia, que abre pelo endereço `#/instalar`. Dentro do app, essa prévia fica em **Eu → Ajustes → Como instalar em outro aparelho**. O código fica em `public/js/install.js`.
+**No computador**, o app abre direto no site, com uma versão para tela grande:
+- a navegação fica na lateral esquerda, com o botão **Ler** em destaque;
+- o conteúdo fica mais largo, mas o texto da Bíblia mantém uma largura boa de ler;
+- as janelas (marcar versículo, reações, escolher plano) abrem no centro da tela;
+- as notificações também funcionam no navegador do computador (Chrome, Edge, Firefox e Safari);
+- **Usar no celular**, no pé da lateral, mostra um QR code para abrir o app no celular.
+
+A regra fica em `shouldGate()`, em `public/js/install.js`. A prévia da tela de instalação abre pelo endereço `#/instalar` (em **Eu → Ajustes → Como instalar em outro aparelho**). Nos testes no computador (`localhost`), o app abre normalmente.
 
 ## Estrutura
 

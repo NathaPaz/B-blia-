@@ -21,9 +21,11 @@ export const isStandalone = () =>
   matchMedia('(display-mode: minimal-ui)').matches || navigator.standalone === true;
 
 // Exceções: prévia de demonstração e testes no computador (localhost)
+// Celular e tablet: só pelo app instalado. Computador: usa direto no site.
 export function shouldGate() {
   if (isStandalone()) return false;
   if (window.DEMO_API) return false;
+  if (detectDevice().os === 'desktop') return false;
   if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) return false;
   return true;
 }
@@ -93,15 +95,15 @@ export function viewInstall({ preview = false } = {}) {
   const draw = () => {
     const body = shown === 'ios' ? iosSteps(d.os === 'ios' ? d : { browser: 'safari' })
       : shown === 'android' ? androidSteps(d.os === 'android' ? d : { browser: 'chrome' })
-      : `<p class="lede">O app foi feito para o celular. Aponte a câmera do celular para o código abaixo, ou digite o endereço no navegador dele:</p>
+      : `<p class="lede">No computador você usa aqui mesmo, pelo site. Para ter no celular, aponte a câmera dele para o código abaixo ou digite o endereço no navegador:</p>
          <div class="qr" id="qr" aria-label="Código QR com o endereço do app"></div>
          <p class="addr">${esc(url.replace(/^https?:\/\//, ''))}</p>`;
     $view.innerHTML = `
       <div class="install">
         ${ribbonHTML()}
-        ${preview ? '<p class="muted small" style="margin:14px 0 0">Prévia da tela que aparece para quem abre o site pelo navegador.</p>' : ''}
-        <h1>Instale o app Bíblia</h1>
-        <p class="lede">O app funciona instalado no seu aparelho: abre direto da tela de início, em tela cheia, e guarda sua leitura. Leva menos de um minuto.</p>
+        ${preview && shown !== 'desktop' ? '<p class="muted small" style="margin:14px 0 0">Prévia da tela que aparece para quem abre o site pelo navegador do celular.</p>' : ''}
+        ${shown === 'desktop' ? `<p style="margin:14px 0 0"><a class="link-btn" href="#/eu/ajustes">‹ Voltar</a></p><h1>Leve o app para o celular</h1>` : `<h1>Instale o app Bíblia</h1>
+        <p class="lede">O app funciona instalado no seu aparelho: abre direto da tela de início, em tela cheia, e guarda sua leitura. Leva menos de um minuto.</p>`}
         ${invite ? `<div class="invite-note"><p style="margin:0">Você recebeu um convite para um grupo. Depois de instalar, crie sua conta e entre em <b>Grupos → Entrar com código</b> usando:</p><p class="invite-code" style="font-size:30px;margin:6px 0 0">${esc(invite.toUpperCase())}</p></div>` : ''}
         ${shown !== 'desktop' ? `<div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-os="${k}" aria-selected="${shown === k}">${l}${d.os === k ? ' <span class="badge">seu aparelho</span>' : ''}</button>`).join('')}</div>` : ''}
         <div id="installSteps">

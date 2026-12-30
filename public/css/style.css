@@ -66,6 +66,7 @@ h1, h2, h3, .display { font-family: var(--serif); font-weight: 600; letter-spaci
 .tabbar a.read-tab { margin-top: -22px; }
 .tabbar a.read-tab .read-btn { width: 58px; height: 58px; border-radius: 50%; background: var(--olive); color: var(--on-olive); display: grid; place-items: center; box-shadow: 0 6px 18px color-mix(in srgb, var(--olive) 40%, transparent); border: 4px solid var(--surface); }
 .tabbar a.read-tab.active::before { display: none; }
+.tabbar .side-brand, .tabbar .side-phone { display: none; }
 .tabbar .dot { position: absolute; top: 4px; right: calc(50% - 16px); width: 8px; height: 8px; border-radius: 50%; background: var(--rose); border: 2px solid var(--surface); }
 
 /* ----- a faixa (o caminho) ----- */
@@ -240,7 +241,7 @@ mark { background: linear-gradient(transparent 55%, color-mix(in srgb, var(--saf
 @keyframes up { from { transform: translateY(30px); opacity: 0; } }
 .sel-head { display: flex; align-items: center; justify-content: space-between; }
 .sel-head b { font-family: var(--serif); font-size: 18px; font-weight: 600; }
-.swatches { display: flex; gap: 10px; margin: 8px 0 12px; overflow-x: auto; scrollbar-width: none; padding: 2px; }
+.swatches { display: flex; gap: 10px; margin: 8px auto 12px; overflow-x: auto; scrollbar-width: none; padding: 2px; }
 .swatch { width: 34px; height: 34px; border-radius: 50%; border: 0; flex-shrink: 0; cursor: pointer; padding: 0; box-shadow: 0 0 0 1px var(--rule); }
 .swatch.none { background: var(--surface); display: grid; place-items: center; color: var(--ink); }
 .swatch.none svg { width: 15px; height: 15px; }
@@ -505,3 +506,43 @@ body.editing .fmt-bar { padding-bottom: max(6px, env(safe-area-inset-bottom)); }
 .switch-row input[type=checkbox]:checked { background: var(--olive); }
 .switch-row input[type=checkbox]:checked::after { transform: translateX(18px); }
 .switch-row input[type=checkbox]:focus-visible { outline: 2px solid var(--lapis); outline-offset: 2px; }
+
+/* ===== computador: navegação na lateral, conteúdo mais largo, janelas no centro ===== */
+@media (min-width: 900px) {
+  :root { --side: 236px; }
+  body { padding-bottom: 40px; }
+  body:has(.tabbar:not([hidden])) { padding-left: var(--side); }
+  main { max-width: 760px; padding: 36px 40px 48px; }
+  .topbar { padding: 12px 24px; }
+  .topbar:not([hidden]) ~ main { padding-top: 18px; }
+  .tabbar { top: 0; right: auto; width: var(--side); flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 2px;
+    padding: 26px 14px 20px; border-top: 0; border-right: 1px solid var(--rule); }
+  .tabbar a { flex: none; max-width: none; flex-direction: row; gap: 14px; padding: 10px 14px; border-radius: 10px; font-size: 15.5px; }
+  .tabbar a:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); }
+  .tabbar a.active { background: color-mix(in srgb, var(--olive) 13%, transparent); color: var(--ink); }
+  .tabbar a.active::before { display: none; }
+  .tabbar svg { width: 22px; height: 22px; flex: none; }
+  .tabbar .side-brand { display: flex; flex-direction: column; align-items: flex-start; gap: 0; padding: 0 14px 22px; }
+  .tabbar .side-brand:hover { background: none; }
+  .tabbar .side-brand b { font: 600 26px/1.1 var(--serif); letter-spacing: -.01em; color: var(--ink); }
+  .tabbar .side-brand span { font-size: 13.5px; color: var(--muted); }
+  /* "Ler" vira o botão principal, logo abaixo do nome */
+  .tabbar a.read-tab { order: -1; margin: 0 0 16px; padding: 12px 14px; background: var(--olive); color: var(--on-olive); font-weight: 600; justify-content: center; gap: 8px; }
+  .tabbar a.read-tab:hover, .tabbar a.read-tab.active { background: color-mix(in srgb, var(--olive) 88%, #000); color: var(--on-olive); }
+  .tabbar a.read-tab .read-btn { width: auto; height: auto; background: none; border: 0; box-shadow: none; color: inherit; }
+  .tabbar a.read-tab .read-btn svg { width: 18px; height: 18px; }
+  .tabbar .side-brand { order: -2; }
+  .tabbar .side-phone { display: flex; margin-top: auto; font-size: 14px; }
+  .tabbar .dot { position: static; margin-left: auto; align-self: center; }
+  body.editing .tabbar:not([hidden]) { display: flex; }
+  /* barras presas embaixo começam depois da lateral */
+  body:has(.tabbar:not([hidden])) :is(.sel-bar, .note-tools) { left: var(--side); }
+  .sel-bar > * { max-width: 680px; }
+  .note-tools, body.editing .note-tools { bottom: 0; }
+  #toast { bottom: 32px; }
+  body:has(.tabbar:not([hidden])) #toast { left: calc(50% + var(--side) / 2); }
+  /* folhas viram janelas no centro */
+  .modal { align-items: center; padding: 24px; }
+  .modal .sheet { border-radius: 16px; max-height: 82dvh; padding-bottom: 22px; }
+}
+@media (min-width: 1280px) { :root { --side: 264px; } main { max-width: 800px; } }

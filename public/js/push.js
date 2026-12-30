@@ -15,7 +15,8 @@ export function pushState() {
 }
 export const pushHelp = () => isIOS()
   ? (standalone() ? 'No iPhone: Ajustes → Notificações → Bíblia → Permitir Notificações.' : 'No iPhone, as notificações funcionam no app instalado na Tela de Início (iOS 16.4 ou mais novo).')
-  : 'Nos ajustes do celular, abra Apps → Bíblia (ou o navegador) → Notificações e permita.';
+  : /Android/i.test(navigator.userAgent) ? 'Nos ajustes do celular, abra Apps → Bíblia (ou o navegador) → Notificações e permita.'
+  : 'No computador: clique no cadeado ao lado do endereço do site, permita as notificações e recarregue a página.';
 
 async function subscription(create) {
   const reg = await navigator.serviceWorker.ready;
