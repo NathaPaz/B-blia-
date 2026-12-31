@@ -4,6 +4,7 @@ import {
   HL, HL_NAMES, ICON, shareOrCopy, download, timeAgo, prefs, savePrefs, applyTheme,
 } from './core.js';
 import { sendToNote } from './notes.js';
+import { mapLine, openMap, lerCapitulos } from './mapa/mapa.js';
 
 /* ---------- texto ---------- */
 export async function renderChapters(list) {
@@ -21,7 +22,7 @@ export async function renderChapters(list) {
       const noted = notesFor(code, c, n).some(x => x.verse === n);
       return `<span class="v${noted ? ' noted' : ''}" ${h ? `style="--hl:${HL[h.color] || HL.yellow}" data-hl` : ''} data-b="${code}" data-c="${c}" data-v="${n}" id="v-${code}-${c}-${n}"><sup>${n}</sup>${v}</span>`;
     }).join(' ');
-    parts.push(`<h2>${head}</h2>${title ? `<p class="ps-title">${esc(title)}</p>` : ''}<p>${verses}</p>`);
+    parts.push(`<h2>${head}</h2>${mapLine(code, c)}${title ? `<p class="ps-title">${esc(title)}</p>` : ''}<p>${verses}</p>`);
   }
   return parts.join('');
 }
@@ -49,11 +50,15 @@ function clearSelection() {
   bar?.remove(); bar = null;
 }
 addEventListener('hashchange', clearSelection);
+const abreMapa = b => { clearSelection(); openMap(lerCapitulos(b)); };
 export function bindReader(root) {
   root.querySelectorAll('[data-font-menu]').forEach(b => (b.onclick = openFontMenu));
+  root.querySelectorAll('.tool-btn[data-mapa]').forEach(b => (b.onclick = () => abreMapa(b)));
   const r = root.querySelector('.reader');
   if (!r) return;
   r.onclick = e => {
+    const mapa = e.target.closest('[data-mapa]');
+    if (mapa) return abreMapa(mapa);
     const v = e.target.closest('.v');
     if (!v) return;
     const code = v.dataset.b, c = +v.dataset.c, n = +v.dataset.v;

@@ -57,6 +57,15 @@ Ficam em **Planos → Estudos ilustrados** e também podem ser o plano de um gru
 
 Para editar: os textos ficam em `public/js/estudos/sinais.js` e `ano.js`, os desenhos em `cenas.js` e as telas em `estudo.js`. As leituras de cada dia ficam em `public/js/plans.js` (`SINAIS` e `ANO`). Não mude a ordem das leituras depois de publicado: o progresso das pessoas é guardado pelo número do dia.
 
+## Mapa da época
+
+Em todo capítulo que cita lugares há um cartão com a prévia do mapa logo abaixo do título e o botão **Mapa** na barra do topo (na Bíblia e nos planos). Nos planos, um botão acompanha a leitura. O mapa mostra os lugares com o nome usado no texto, o caminho percorrido e quem o percorreu. **Percorrer passo a passo** anima o trajeto, com o que aconteceu, o versículo e o grau de certeza de cada parada. Funciona sem internet.
+
+- **Certeza:** ponto cheio é local conhecido; com contorno, provável; vazado com "?", discutido entre estudiosos (as outras propostas aparecem em cinza); mancha é região. A ordem das paradas vem do texto, e o traçado entre elas é aproximado. O litoral e os rios são os atuais.
+- **Dados** (`public/data/mapa/`): `base.json` (terra, lagos e rios), `lugares.json` (lugares e capítulos em que aparecem) e `jornadas.json` (caminhos e paradas). São baixados depois do texto, na primeira prévia, e ficam guardados para uso sem internet.
+- **Código** (`public/js/mapa/`): `mapa.js` (botão, cartão e abertura), `previa.js` (desenho do cartão), `indice.js` (capítulos com mapa, gerado a partir dos dados), `dados.js` (monta lugares e caminhos), `geo.js` (projeção e desenho da base) e `tela.js` (gestos, rótulos e painel). Estilo em `public/css/mapa.css`. Se os dados mudarem, gere o `indice.js` de novo.
+- **Licenças:** lugares de [OpenBible.info, Bible Geocoding Data](https://www.openbible.info/geo/) (CC BY 4.0), com nomes por Christian Pure, bible-places (CC BY 4.0), adaptados. Litoral, lagos e rios de [Natural Earth](https://www.naturalearthdata.com/) (domínio público). Texto e ordem das paradas: Bíblia Livre. Rotas, explicações e desenho feitos para este app. Os créditos também aparecem no mapa, em **Legenda**.
+
 ## Notificações no celular
 
 O app chama a pessoa todos os dias, mesmo fechado. Ela liga as notificações pelo cartão **Deixe o app chamar você para a leitura** (na tela Hoje) ou em **Eu → Ajustes → Notificações no celular**.
@@ -107,10 +116,11 @@ public/                 site (o que o navegador baixa)
   js/path.js             a faixa dos 66 livros (o caminho)
   js/notes.js            notas pessoais e do grupo (editor, versículos recolhidos)
   js/estudos/            estudos ilustrados (textos, cenas e telas)
+  js/mapa/               mapa da época (botão, dados, desenho e tela)
   js/push.js             ativar as notificações neste aparelho
   js/views-*.js          telas (Hoje, Planos, Bíblia, Grupos, Eu)
   fonts/                 Literata e IBM Plex Sans (SIL OFL)
-  data/                 texto bíblico (Bíblia Livre) + índice dos livros
+  data/                 texto bíblico (Bíblia Livre), índice dos livros e dados do mapa
 src/worker.js           entrada do Worker: /api/* vai para a API, o resto é o site
 src/api.js              API (login com e-mail e senha, planos, marcações, grupos, notificações)
 src/push.js             envio das notificações no celular (Web Push, chaves, fila)

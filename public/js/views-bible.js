@@ -1,6 +1,7 @@
 // Bíblia: busca + livros por tipo (com o quanto já leu de cada um), capítulos e leitor.
 import { S, $view, esc, setHeader, setTab, prefs, savePrefs, getBook, bookIdx, stripTags, ICON } from './core.js';
 import { renderChapters, bindReader, fontButton } from './reader.js';
+import { mapButton, ligaMapas } from './mapa/mapa.js';
 import { GENRES, genreOf, chaptersRead, readPerBook, ribbonHTML } from './path.js';
 
 /* ---------- busca ---------- */
@@ -90,9 +91,10 @@ export async function viewChapter(code, c, focusV) {
   const nm = ([k, n]) => `${S.books[bookIdx(k)].name} ${n}`;
   $view.innerHTML = `
     <div class="bible-bar">
-      <a class="ref-pill" href="#/biblia/${code}" aria-label="Escolher capítulo">${esc(b.name)} ${c} ${ICON.down}</a>
+      <a class="ref-pill" href="#/biblia/${code}" aria-label="${esc(b.name)} ${c}, escolher capítulo">${b.name.length > 12 && b.abbr ? `<span class="longo">${esc(b.name)}</span><span class="curto">${esc(b.abbr)}</span>` : esc(b.name)} ${c} ${ICON.down}</a>
       <span class="ver">BLIVRE</span><span class="spacer"></span>
       <a class="tool-btn" href="#/biblia" aria-label="Livros e busca">${ICON.search}</a>
+      ${mapButton([[code, c]])}
       ${fontButton()}
     </div>
     <article class="reader"><div class="loading">Carregando…</div></article>
@@ -107,6 +109,7 @@ export async function viewChapter(code, c, focusV) {
   catch { html = '<p class="loading">O texto não carregou. Verifique a conexão e tente de novo.</p>'; }
   if (location.hash !== here) return;
   $view.querySelector('.reader').innerHTML = html;
+  ligaMapas($view.querySelector('.reader'));
   if (focusV) {
     const el = document.getElementById(`v-${code}-${c}-${focusV}`);
     if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); }

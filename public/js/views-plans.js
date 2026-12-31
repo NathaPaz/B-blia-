@@ -7,6 +7,7 @@ import {
   toISO, fromISO, addDays, todayDate, fmtShort, fmtLong,
 } from './core.js';
 import { renderChapters, bindReader, fontButton } from './reader.js';
+import { mapButton, ligaMapas } from './mapa/mapa.js';
 import { ribbonHTML, planCover, chaptersRead } from './path.js';
 import { isStudy, studyCards, studyIntro, studyPlanTop, studyDays, studyBefore, studyAfter, bindStudyPlan, bindStudyDay } from './estudos/estudo.js';
 
@@ -147,6 +148,8 @@ export function viewNewConfig(id) {
   draw();
 }
 
+// Capítulos da leitura do dia, sem repetir
+const capitulosDe = dia => [...new Set(dia.map(([bi, c]) => `${S.books[bi].id}.${c}`))].map(x => x.split('.')).map(([k, c]) => [k, +c]);
 export async function viewDay(id, i) {
   const plan = S.me.plans.find(p => p.id === id);
   if (!plan) return location.replace('#/planos');
@@ -154,7 +157,7 @@ export async function viewDay(id, i) {
   i = Math.min(Math.max(0, i), info.days.length - 1);
   setHeader(`Dia ${i + 1} de ${info.days.length}`, `#/plano/${id}`); setTab('read');
   prefs.activeId = plan.id; savePrefs(); syncPush();
-  $view.innerHTML = `<div class="reader-top"><span class="muted small grow">${esc(planName(plan))}, ${fmtLong(addDays(info.start, i))}</span>${fontButton()}</div>
+  $view.innerHTML = `<div class="reader-top"><span class="muted small grow">${esc(planName(plan))}, ${fmtLong(addDays(info.start, i))}</span>${mapButton(capitulosDe(info.days[i]))}${fontButton()}</div>
     ${isStudy(plan.kind) ? studyBefore(plan, i) : ''}
     <article class="reader"><div class="loading">Carregando…</div></article>`;
   bindReader($view);
@@ -164,6 +167,7 @@ export async function viewDay(id, i) {
   if (location.hash !== `#/plano/${id}/dia/${i}`) return;
   const done = !!plan.done[i];
   $view.querySelector('.reader').innerHTML = html;
+  ligaMapas($view.querySelector('.reader'), true);
   if (isStudy(plan.kind)) { $view.insertAdjacentHTML('beforeend', studyAfter(plan, i)); bindStudyDay(plan, i, $view); }
   $view.insertAdjacentHTML('beforeend', `
     <div class="reader-end">
