@@ -172,11 +172,12 @@ Abra http://localhost:8788 e crie uma conta. Para testar com duas pessoas, use d
 
 Todas as Escrituras citadas são da **Bíblia Livre (BLIVRE)**, Copyright © Diego Santos, Mario Sérgio e Marco Teles, https://sites.google.com/site/biblialivre/ (fevereiro de 2018). Licença Creative Commons Atribuição 3.0 Brasil (http://creativecommons.org/licenses/by/3.0/br/). Reprodução permitida.
 
-O app usa a edição Textus Receptus, sem as notas de rodapé. O texto foi convertido a partir de https://github.com/blivre/biblialivre e passou por cinco correções de defeitos do arquivo-fonte:
+O app usa a edição Textus Receptus, sem as notas de rodapé. O texto foi convertido a partir de https://github.com/blivre/biblialivre e passou por nove correções de defeitos do arquivo-fonte:
 
 - **Mc 5:19:** o versículo estava junto do 5:18 e foi separado.
 - **Lc 7:28:** um trecho que faltava foi completado com o texto da própria Bíblia Livre.
 - **Lc 9:56:** saiu um pedaço de nota que tinha ficado dentro do versículo (“salvá-las.” no início do versículo).
+- **Mc 14:70, Lc 21:1, Rm 5:1 e Rm 16:20:** saíram sobras de notas e sinais do arquivo-fonte, sem mudar a tradução.
 - **Sl 144:14:** uma nota de rodapé estava misturada ao versículo e foi retirada.
 - **At 28:29:** o versículo não existe no arquivo-fonte, e o app mostra um aviso no lugar dele.
 
