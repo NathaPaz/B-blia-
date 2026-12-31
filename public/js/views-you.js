@@ -34,7 +34,7 @@ function yearHTML() {
   const today = todayDate();
   const jan1 = new Date(today.getFullYear(), 0, 1);
   const cells = [];
-  for (let i = 0; i < jan1.getDay(); i++) cells.push('<i class="future"></i>'); // alinha pelo dia da semana
+  for (let i = 0; i < jan1.getDay(); i++) cells.push('<i class="fora"></i>'); // alinha pelo dia da semana
   for (let d = jan1; d.getFullYear() === today.getFullYear(); d = addDays(d, 1)) {
     const k = toISO(d);
     cells.push(`<i class="${d > today ? 'future' : set.has(k) ? 'on' : ''}" title="${d.toLocaleDateString('pt-BR')}"></i>`);

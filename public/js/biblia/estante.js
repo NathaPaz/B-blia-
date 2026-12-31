@@ -20,7 +20,7 @@ export function estanteHTML(per) {
     const bi = bookIdx(b.id), n = b.words.length;
     return `<a class="li-livro" href="#/biblia/${b.id}" style="--capa:${CAPA[genreOf(bi).id]}"><i>${esc(b.abbr)}</i><span class="grow"><b>${esc(b.name)}</b><span>${esc(LIVROS[b.id][2])}</span><span class="li-n">${cap(n)}${per[bi] ? `, ${per[bi]} ${per[bi] === 1 ? 'lido' : 'lidos'}` : ''}</span></span></a>`;
   };
-  return `<div class="est-topo"><div class="partes" role="group" aria-label="Testamento">${[['at', 'Antigo'], ['nt', 'Novo']].map(([k, n]) => `<button type="button" data-test="${k}" aria-pressed="${parte === k}">${n} Testamento</button>`).join('')}</div>
+  return `<div class="est-topo"><div class="alterna" role="group" aria-label="Testamento">${[['at', 'Antigo'], ['nt', 'Novo']].map(([k, n]) => `<button type="button" data-test="${k}" aria-pressed="${parte === k}">${n} Testamento</button>`).join('')}</div>
       <button type="button" class="est-modo" data-modo="${modo === 'estante' ? 'lista' : 'estante'}">${modo === 'estante' ? 'Ver em lista' : 'Ver na estante'}</button></div>
     ${PRATELEIRAS[parte].map(([nome, de, ate]) => `<section class="prateleira"><h3>${nome}</h3>${modo === 'estante' ? `<div class="livros-pe">${lista(de, ate).map(lombada).join('')}</div>` : lista(de, ate).map(linha).join('')}</section>`).join('')}
     ${modo === 'estante' && per.some(Boolean) ? '<p class="est-dica">A fita dourada mostra quanto você já leu de cada livro.</p>' : ''}`;

@@ -115,11 +115,11 @@ export async function runSchedule(env, t = Date.now()) {
   const users = [...new Set(due.filter(d => d.kind !== 'votd').map(d => d.s.user_id))];
   let plans = [], doneRows = [], acts = [];
   if (users.length) {
-    const q = users.map(() => '?').join(',');
+    const q = 'SELECT value FROM json_each(?)', lista = JSON.stringify(users); // num parâmetro só: o D1 aceita no máximo 100
     [plans, doneRows, acts] = (await env.DB.batch([
-      env.DB.prepare(`SELECT * FROM plans WHERE user_id IN (${q})`).bind(...users),
-      env.DB.prepare(`SELECT d.plan_id, d.day, d.done_at, p.user_id FROM plan_days d JOIN plans p ON p.id = d.plan_id WHERE p.user_id IN (${q})`).bind(...users),
-      env.DB.prepare(`SELECT user_id, day FROM activity_days WHERE day >= ? AND user_id IN (${q})`).bind(since, ...users),
+      env.DB.prepare(`SELECT * FROM plans WHERE user_id IN (${q})`).bind(lista),
+      env.DB.prepare(`SELECT d.plan_id, d.day, d.done_at, p.user_id FROM plan_days d JOIN plans p ON p.id = d.plan_id WHERE p.user_id IN (${q})`).bind(lista),
+      env.DB.prepare(`SELECT user_id, day FROM activity_days WHERE day >= ? AND user_id IN (${q})`).bind(since, lista),
     ])).map(r => r.results);
   }
   const logs = [];
@@ -139,13 +139,13 @@ export async function runSchedule(env, t = Date.now()) {
     }
     if (msg) { n++; logs.push(env.DB.prepare('INSERT INTO push_queue (id, user_id, tag, payload, created_at, tries) VALUES (?, ?, ?, ?, ?, 0)').bind(crypto.randomUUID(), s.user_id, msg.tag || null, JSON.stringify(msg), t)); }
   }
-  await env.DB.batch(logs);
+  for (let i = 0; i < logs.length; i += 200) await env.DB.batch(logs.slice(i, i + 200));
   return n;
 }
 
 // Cron do Worker: lembretes + fila de envio + limpeza
 export async function cron(env, t = Date.now()) {
-  await runSchedule(env, t);
+  try { await runSchedule(env, t); } catch (e) { console.error('lembretes', e); } // a fila segue mesmo com erro aqui
   await drain(env, 15);
   if (new Date(t).getUTCMinutes() === 7) await env.DB.batch([
     env.DB.prepare('DELETE FROM push_log WHERE day < ?').bind(new Date(t - 4 * 86400000).toISOString().slice(0, 10)),

@@ -29,7 +29,7 @@ const int = (v, min, max, name = 'número') => {
   if (!Number.isInteger(v) || v < min || v > max) fail(400, `${name} inválido`);
   return v;
 };
-const isoDate = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : fail(400, 'data inválida'));
+const isoDate = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && new Date(v + 'T00:00:00Z').toJSON()?.startsWith(v) ? v : fail(400, 'data inválida'));
 const book = v => (BOOKS.includes(v) ? v : fail(400, 'livro inválido'));
 const kind = v => (typeof v === 'string' && /^[a-z0-9-]{2,40}$/.test(v) ? v : fail(400, 'plano inválido'));
 const color = v => (COLORS.includes(v) ? v : 'yellow');
@@ -78,25 +78,26 @@ const passwordOf = v => {
   return v;
 };
 // trava depois de muitas tentativas erradas (por e-mail e por endereço de rede)
-async function tooManyAttempts(env, keys) {
-  const since = now() - 15 * 60000;
-  for (const k of keys) {
-    const r = await env.DB.prepare('SELECT COUNT(*) AS n FROM login_attempts WHERE key = ? AND at > ?').bind(k, since).first();
-    if (r.n >= 8) return true;
-  }
-  return false;
-}
-async function recordAttempt(env, keys) {
-  await env.DB.batch([
-    ...keys.map(k => env.DB.prepare('INSERT INTO login_attempts (key, at) VALUES (?, ?)').bind(k, now())),
-    env.DB.prepare('DELETE FROM login_attempts WHERE at < ?').bind(now() - 86400000),
+// limits: [[chave, máximo]…]. A tentativa é contada antes de conferir a senha, para que muitas ao mesmo tempo não passem.
+// O limite por rede é maior: no Wi-Fi da igreja, muita gente sai pelo mesmo endereço.
+async function countAttempt(env, limits) {
+  const t = now(), since = t - 15 * 60000;
+  const r = await env.DB.batch([
+    ...limits.map(([k]) => env.DB.prepare('INSERT INTO login_attempts (key, at) VALUES (?, ?)').bind(k, t)),
+    env.DB.prepare('DELETE FROM login_attempts WHERE at < ?').bind(t - 86400000),
+    ...limits.map(([k]) => env.DB.prepare('SELECT COUNT(*) AS n FROM login_attempts WHERE key = ? AND at > ?').bind(k, since)),
   ]);
+  if (limits.some(([, max], i) => r[limits.length + 1 + i].results[0].n > max)) fail(429, 'Muitas tentativas erradas. Espere 15 minutos e tente de novo.');
 }
+const clearAttempts = (env, key) => env.DB.prepare('DELETE FROM login_attempts WHERE key = ?').bind(key).run();
 
 async function startSession(env, request, userId) {
   const token = bytesToB64url(crypto.getRandomValues(new Uint8Array(32)));
   const expires = now() + SESSION_DAYS * 86400000;
   await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').bind(await sha256(token), userId, expires).run();
+  return sessionCookie(request, token);
+}
+function sessionCookie(request, token) {
   const secure = new URL(request.url).protocol === 'https:' ? ' Secure;' : '';
   return `sid=${token}; Path=/; HttpOnly;${secure} SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}`;
 }
@@ -108,9 +109,20 @@ async function currentUser(env, request) {
   const token = readCookie(request, 'sid');
   if (!token) return null;
   const row = await env.DB.prepare(
-    'SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?'
+    'SELECT u.*, s.expires_at AS session_expires FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?'
   ).bind(await sha256(token), now()).first();
   return row || null;
+}
+// quem usa o app não precisa entrar de novo: a sessão é renovada antes de vencer
+async function renewSession(env, request, user, res) {
+  if (!user || user.session_expires - now() > (SESSION_DAYS - 15) * 86400000) return res;
+  const token = readCookie(request, 'sid');
+  await env.DB.batch([
+    env.DB.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').bind(now() + SESSION_DAYS * 86400000, await sha256(token)),
+    env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now()),
+  ]);
+  if (!res.headers.has('set-cookie')) res.headers.set('set-cookie', sessionCookie(request, token));
+  return res;
 }
 const publicUser = u => ({ id: u.id, name: u.name, email: u.email, picture: u.picture });
 
@@ -141,7 +153,11 @@ async function joinCommunity(env, c, user, role = 'member') {
   const stmts = [env.DB.prepare('INSERT OR IGNORE INTO members (community_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)').bind(c.id, user.id, role, t)];
   if (c.plan_kind) {
     const has = await env.DB.prepare('SELECT id FROM plans WHERE user_id = ? AND community_id = ?').bind(user.id, c.id).first();
-    if (!has) stmts.push(env.DB.prepare('INSERT INTO plans (id, user_id, kind, days, start, name, community_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    // quem saiu e voltou retoma o plano de onde estava
+    const old = !has && await env.DB.prepare('SELECT p.id FROM plans p WHERE p.user_id = ? AND p.community_id IS NULL AND p.kind = ? AND p.days = ? AND p.start = ? AND p.name = ? ORDER BY (SELECT COUNT(*) FROM plan_days d WHERE d.plan_id = p.id) DESC LIMIT 1')
+      .bind(user.id, c.plan_kind, c.plan_days, c.plan_start, c.name).first();
+    if (old) stmts.push(env.DB.prepare('UPDATE plans SET community_id = ? WHERE id = ?').bind(c.id, old.id));
+    else if (!has) stmts.push(env.DB.prepare('INSERT INTO plans (id, user_id, kind, days, start, name, community_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .bind(uid(), user.id, c.plan_kind, c.plan_days, c.plan_start, c.name, c.id, t));
   }
   await env.DB.batch(stmts);
@@ -176,7 +192,7 @@ route('POST', '/auth/register', async ({ env, request, body }) => {
   const password = passwordOf(body.password);
   const ip = 'ip:' + (request.headers.get('cf-connecting-ip') || 'local');
   const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM login_attempts WHERE key = ? AND at > ?').bind('reg:' + ip, now() - 3600000).first();
-  if (recent.n >= 10) fail(429, 'Muitas contas criadas daqui agora há pouco. Tente de novo mais tarde.');
+  if (recent.n >= 80) fail(429, 'Muitas contas criadas daqui agora há pouco. Tente de novo mais tarde.');
   if (await env.DB.prepare('SELECT 1 AS x FROM users WHERE email = ?').bind(email).first()) fail(409, 'Já existe uma conta com esse e-mail. Toque em “Entrar”.');
   const user = { id: uid(), email, name, picture: null, created_at: now() };
   await env.DB.batch([
@@ -190,17 +206,15 @@ route('POST', '/auth/register', async ({ env, request, body }) => {
 route('POST', '/auth/login', async ({ env, request, body }) => {
   const email = emailOf(body.email);
   if (typeof body.password !== 'string' || !body.password) fail(400, 'Digite sua senha');
-  const keys = ['email:' + email, 'ip:' + (request.headers.get('cf-connecting-ip') || 'local')];
-  if (await tooManyAttempts(env, keys)) fail(429, 'Muitas tentativas erradas. Espere 15 minutos e tente de novo.');
+  await countAttempt(env, [['email:' + email, 8], ['ip:' + (request.headers.get('cf-connecting-ip') || 'local'), 80]]);
   const user = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first();
-  if (!user || !(await checkPassword(body.password, user.password_hash))) {
-    await recordAttempt(env, keys);
-    fail(401, 'E-mail ou senha incorretos');
-  }
+  if (!user || !(await checkPassword(body.password, user.password_hash))) fail(401, 'E-mail ou senha incorretos');
+  await clearAttempts(env, 'email:' + email);
   return json({ user: publicUser(user) }, 200, { 'set-cookie': await startSession(env, request, user.id) });
 }, { auth: false });
 
 route('POST', '/auth/password', async ({ env, request, user, body }) => {
+  await countAttempt(env, [['senha:' + user.id, 8]]);
   const full = await env.DB.prepare('SELECT password_hash FROM users WHERE id = ?').bind(user.id).first();
   if (!(await checkPassword(String(body.current || ''), full.password_hash))) fail(400, 'A senha atual está incorreta');
   const next = passwordOf(body.password);
@@ -336,15 +350,15 @@ route('POST', '/verses', async ({ env, user, body }) => {
     `INSERT INTO saved_verses (id, user_id, book, chapter, verse, color, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (user_id, book, chapter, verse) DO UPDATE SET color = excluded.color`
   ).bind(uid(), user.id, b, c, int(v, 1, 176, 'versículo'), col, t)));
-  const rows = (await env.DB.prepare(`SELECT id, book, chapter, verse, color, created_at FROM saved_verses WHERE user_id = ? AND book = ? AND chapter = ? AND verse IN (${list.map(() => '?').join(',')})`)
-    .bind(user.id, b, c, ...list).all()).results;
+  const rows = (await env.DB.prepare(`SELECT id, book, chapter, verse, color, created_at FROM saved_verses WHERE user_id = ? AND book = ? AND chapter = ? AND verse IN (SELECT value FROM json_each(?))`)
+    .bind(user.id, b, c, JSON.stringify(list)).all()).results;
   return json(rows);
 });
 route('POST', '/verses/remove', async ({ env, user, body }) => {
   const b = book(body.book), c = int(body.chapter, 1, 150, 'capítulo');
   const list = Array.isArray(body.verses) ? body.verses.map(v => int(v, 1, 176, 'versículo')) : [];
   if (!list.length) fail(400, 'Versículos inválidos');
-  await env.DB.prepare(`DELETE FROM saved_verses WHERE user_id = ? AND book = ? AND chapter = ? AND verse IN (${list.map(() => '?').join(',')})`).bind(user.id, b, c, ...list).run();
+  await env.DB.prepare(`DELETE FROM saved_verses WHERE user_id = ? AND book = ? AND chapter = ? AND verse IN (SELECT value FROM json_each(?))`).bind(user.id, b, c, JSON.stringify(list)).run();
   return json({ ok: true });
 });
 route('DELETE', '/verses/:id', async ({ env, user, params }) => {
@@ -472,11 +486,13 @@ route('DELETE', '/communities/:id/members/:uid', async ({ env, user, params }) =
   const m = await requireMember(env, params.id, user);
   if (m.role !== 'owner') fail(403, 'Só quem criou pode remover membros');
   if (params.uid === user.id) fail(400, 'Você não pode se remover');
+  const code = inviteCode(); // o código antigo deixa de valer: quem foi removido não volta sozinho
   await env.DB.batch([
+    env.DB.prepare('UPDATE communities SET invite_code = ? WHERE id = ?').bind(code, params.id),
     env.DB.prepare('DELETE FROM members WHERE community_id = ? AND user_id = ?').bind(params.id, params.uid),
     env.DB.prepare('UPDATE plans SET community_id = NULL WHERE community_id = ? AND user_id = ?').bind(params.id, params.uid),
   ]);
-  return json({ ok: true });
+  return json({ ok: true, inviteCode: code });
 });
 route('DELETE', '/communities/:id', async ({ env, user, params }) => {
   const m = await requireMember(env, params.id, user);
@@ -698,7 +714,7 @@ async function pushNow(env, ctx, userIds, msg, { group = false } = {}) {
   return later(ctx, async () => {
     let ids = [...new Set(userIds)].filter(Boolean);
     if (group && ids.length) {
-      const off = new Set((await env.DB.prepare(`SELECT user_id FROM user_settings WHERE group_activity = 0 AND user_id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all()).results.map(r => r.user_id));
+      const off = new Set((await env.DB.prepare(`SELECT user_id FROM user_settings WHERE group_activity = 0 AND user_id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all()).results.map(r => r.user_id));
       ids = ids.filter(id => !off.has(id));
     }
     if (await enqueue(env, ids, msg)) await drain(env, 6);
@@ -710,8 +726,8 @@ async function groupNews(env, ctx, { community, actor, type, post = null, text =
   const members = (await env.DB.prepare(`SELECT user_id FROM members WHERE community_id = ?${only === 'owner' ? " AND role = 'owner'" : ''}`).bind(community).all()).results
     .map(r => r.user_id).filter(u => u !== actor && !exclude.includes(u));
   if (!members.length) return;
-  await env.DB.batch(members.map(u => env.DB.prepare('INSERT INTO notifications (id, user_id, actor_id, type, community_id, post_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(uid(), u, actor, type, community, post, text, now())));
+  await env.DB.prepare('INSERT INTO notifications (id, user_id, actor_id, type, community_id, post_id, text, created_at) SELECT lower(hex(randomblob(16))), value, ?, ?, ?, ?, ?, ? FROM json_each(?)')
+    .bind(actor, type, community, post, text, now(), JSON.stringify(members)).run();
   await pushNow(env, ctx, members, msg, { group: true });
 }
 const groupName = async (env, id) => (await env.DB.prepare('SELECT name FROM communities WHERE id = ?').bind(id).first())?.name || 'Grupo';
@@ -1038,7 +1054,8 @@ export async function onRequest({ request, env, ctx }) {
         try { body = text ? JSON.parse(text) : {}; } catch { fail(400, 'JSON inválido'); }
         if (typeof body !== 'object' || body === null) fail(400, 'JSON inválido');
       }
-      return await r.handler({ request, env, ctx, url, user, body, params: m.groups || {} });
+      const res = await r.handler({ request, env, ctx, url, user, body, params: m.groups || {} });
+      return path === '/me' && method === 'GET' ? await renewSession(env, request, user, res) : res;
     }
     fail(404, 'Não encontrado');
   } catch (e) {

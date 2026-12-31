@@ -1,4 +1,5 @@
 // Leitor: texto bíblico, seleção de versículos, destaques, anotações, compartilhamento e imagem.
+import { titulosDe } from './biblia/titulos.js';
 import {
   S, api, fail, toast, esc, sheet, ask, persist, getBook, bookIdx, verseText, verseRef, highlightOf, notesFor,
   HL, HL_NAMES, ICON, shareOrCopy, download, timeAgo,
@@ -19,13 +20,15 @@ export async function renderChapters(list) {
     const from = v1 || 1, to = v2 || all.length;
     const title = from === 1 ? b.titles[c] : '';
     const head = `<span class="cap">${c}</span><span>${esc(b.name)}${v1 ? ` ${c}:${from}–${to}` : ''}</span>`;
+    const tit = await titulosDe(code, c);
     const verses = all.slice(from - 1, to).map((v, i) => {
       const n = from + i;
       const h = highlightOf(code, c, n);
       const noted = notesFor(code, c, n).some(x => x.verse === n);
-      return `<span class="v${noted ? ' noted' : ''}" ${h ? `style="--hl:${HL[h.color] || HL.yellow}" data-hl` : ''} data-b="${code}" data-c="${c}" data-v="${n}" id="v-${code}-${c}-${n}"><sup>${n}</sup>${v}</span>`;
+      const antes = tit[n] ? `${n > from ? '</p>' : ''}<h3 class="trecho">${esc(tit[n])}</h3>${title && n === 1 ? `<p class="ps-title">${esc(title)}</p>` : ''}<p>` : n === from ? `${title ? `<p class="ps-title">${esc(title)}</p>` : ''}<p>` : '';
+      return `${antes}<span class="v${noted ? ' noted' : ''}" ${h ? `style="--hl:${HL[h.color] || HL.yellow}" data-hl` : ''} data-b="${code}" data-c="${c}" data-v="${n}" id="v-${code}-${c}-${n}"><sup>${n}</sup>${v}</span>`;
     }).join(' ');
-    parts.push(`<h2>${head}</h2>${mapLine(code, c)}${title ? `<p class="ps-title">${esc(title)}</p>` : ''}<p>${verses}</p>`);
+    parts.push(`<h2>${head}</h2>${mapLine(code, c)}${verses}</p>`);
   }
   return parts.join('');
 }

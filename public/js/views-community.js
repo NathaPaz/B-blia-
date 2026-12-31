@@ -54,7 +54,7 @@ export function joinSheet() {
   const d = sheet(`<p class="sheet-title">Entrar num grupo</p><p class="muted small">Digite o código de 6 letras que você recebeu.</p>
     <input id="code" class="code-input" maxlength="8" autocapitalize="characters" autocomplete="off" placeholder="K7M2QA" aria-label="Código do grupo">
     <div class="row"><button class="btn secondary" data-close>Cancelar</button><button class="btn primary" id="go">Entrar no grupo</button></div>`);
-  const inp = d.querySelector('#code'); setTimeout(() => inp.focus(), 50);
+  const inp = d.querySelector('#code'); inp.onkeydown = e => { if (e.key === 'Enter') d.querySelector('#go').click(); }; setTimeout(() => inp.focus(), 50);
   d.querySelector('#go').onclick = async () => {
     try { const r = await api('POST', '/communities/join', { code: inp.value.trim() }); d.close(); await reloadMe(); location.hash = `#/comunidade/${r.id}`; }
     catch (e) { fail(e); }
@@ -206,7 +206,7 @@ export async function viewCommunity(id) {
     if (enc) return encourageSheet(id, c.members.find(m => m.id === enc.dataset.enc));
     if (!rem) return;
     const m = c.members.find(x => x.id === rem.dataset.remove);
-    if (!await ask(`Remover ${m.name} do grupo?`, 'Remover', true)) return;
+    if (!await ask(`Remover ${m.name} do grupo? O código de convite será trocado, para a pessoa não voltar sem você saber.`, 'Remover', true)) return;
     try { await api('DELETE', `/communities/${id}/members/${m.id}`); c.members = c.members.filter(x => x.id !== m.id); refaz(); draw(); } catch (err) { fail(err); }
   };
   const conviteSheet = () => {

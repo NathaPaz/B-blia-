@@ -20,6 +20,7 @@ export function openTextPanel() {
     ${seg('lines', 'Espaço entre linhas', prefs.lines || 1.8, [[1.55, 'Menor'], [1.8, 'Médio'], [2.1, 'Maior']])}
     ${seg('font', 'Letra', prefs.font || 'serif', [['serif', 'Com serifa'], ['sans', 'Sem serifa']])}
     ${chave('nums', 'Números dos versículos', prefs.nums !== false)}
+    ${chave('titulos', 'Títulos dos trechos', prefs.titulos !== false)}
     ${chave('linha', 'Um versículo por linha', prefs.linha)}`, 'painel-texto');
   verseText('PSA', 23, 1).then(t => { d.querySelector('#am1').textContent = t; return verseText('PSA', 23, 2); }).then(t => { d.querySelector('#am2').textContent = t; }).catch(() => { d.querySelector('#am1').textContent = esc('O SENHOR é meu pastor.'); });
   d.addEventListener('click', e => {

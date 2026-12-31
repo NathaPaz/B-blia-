@@ -89,11 +89,11 @@ async function sendTo(sub, payload, v, jwts, { topic, urgency = 'normal', ttl = 
 export async function enqueue(env, userIds, msg) {
   const ids = [...new Set(userIds)].filter(Boolean);
   if (!ids.length) return 0;
-  const withSubs = (await env.DB.prepare(`SELECT DISTINCT user_id FROM push_subs WHERE user_id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all()).results.map(r => r.user_id);
-  if (!withSubs.length) return 0;
-  await env.DB.batch(withSubs.map(u => env.DB.prepare('INSERT INTO push_queue (id, user_id, tag, payload, created_at, tries) VALUES (?, ?, ?, ?, ?, 0)')
-    .bind(rid(), u, msg.tag || null, JSON.stringify(msg), now())));
-  return withSubs.length;
+  // a lista vai num parâmetro só (o D1 aceita no máximo 100 por consulta)
+  const r = await env.DB.prepare(`INSERT INTO push_queue (id, user_id, tag, payload, created_at, tries)
+    SELECT lower(hex(randomblob(16))), user_id, ?, ?, ?, 0 FROM (SELECT DISTINCT user_id FROM push_subs WHERE user_id IN (SELECT value FROM json_each(?)))`)
+    .bind(msg.tag || null, JSON.stringify(msg), now(), JSON.stringify(ids)).run();
+  return r.meta.changes;
 }
 
 // Envia o que está na fila, até `budget` aparelhos por vez.
@@ -117,7 +117,7 @@ export async function drain(env, budget = 6) {
   }
   // tira da fila antes de enviar: quem conseguir apagar a linha é quem envia (evita mensagem repetida)
   const ids = [...drop, ...pick.map(r => r.id)];
-  const gone = (await env.DB.prepare(`DELETE FROM push_queue WHERE id IN (${ids.map(() => '?').join(',')}) RETURNING id`).bind(...ids).all()).results.map(r => r.id);
+  const gone = (await env.DB.prepare(`DELETE FROM push_queue WHERE id IN (SELECT value FROM json_each(?)) RETURNING id`).bind(JSON.stringify(ids)).all()).results.map(r => r.id);
   const mine = pick.filter(r => gone.includes(r.id));
   if (!mine.length) return 0;
   const who = [...new Set(mine.map(r => r.user_id))];

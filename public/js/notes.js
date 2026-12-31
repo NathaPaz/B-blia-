@@ -297,6 +297,11 @@ function followKeyboard() {
 
 /* ---------- editor ---------- */
 let current = null; // { id, base, dirty, body, cleanup }
+// rascunho de cada nota, guardado no aparelho até o servidor confirmar
+function rascunho(id, v) {
+  const k = 'biblia-nota:' + id;
+  try { if (v === null) localStorage.removeItem(k); else if (v) localStorage.setItem(k, JSON.stringify(v)); else return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; }
+}
 export async function viewNote(id) {
   setHeader(null); setTab('you');
   $view.innerHTML = '<p class="loading">Abrindo a nota…</p>';
@@ -320,6 +325,9 @@ export async function viewNote(id) {
   try { document.execCommand('defaultParagraphSeparator', false, 'div'); document.execCommand('styleWithCSS', false, false); } catch {}
   const st = { id, base: d.updatedAt, dirty: false, saving: false, timer: null, body: fromEditor(ed) };
   current = st;
+  // texto que não chegou a ser enviado (sem internet, app fechado): volta para a nota
+  const guardado = rascunho(id);
+  if (guardado && guardado.body !== st.body) { ed.innerHTML = toEditor(guardado.body); st.base = guardado.base; st.dirty = true; } else rascunho(id, null);
   const markEmpty = () => ed.classList.toggle('is-empty', isEmpty(ed));
   markEmpty();
   const save = async (force = false) => {
@@ -330,13 +338,13 @@ export async function viewNote(id) {
     st.saving = true; status.textContent = 'Salvando…';
     try {
       const r = await api('PATCH', `/docs/${id}`, { body, base: force ? undefined : st.base });
-      st.base = r.updatedAt; st.body = body; st.dirty = false; status.textContent = 'Salvo';
+      st.base = r.updatedAt; st.body = body; st.dirty = false; status.textContent = 'Salvo'; rascunho(id, null);
     } catch (e) {
       if (e.status === 409) conflict(e.message);
-      else { status.textContent = 'Não salvou. Verifique a conexão.'; st.timer = setTimeout(save, 4000); }
+      else { status.textContent = 'Guardada no aparelho. Envio quando houver internet.'; st.timer = setTimeout(save, 4000); }
     } finally { st.saving = false; }
   };
-  const changed = () => { tidy(ed); st.dirty = true; markEmpty(); status.textContent = 'Editando…'; clearTimeout(st.timer); st.timer = setTimeout(save, 900); };
+  const changed = () => { tidy(ed); st.dirty = true; rascunho(id, { body: fromEditor(ed), base: st.base }); markEmpty(); status.textContent = 'Editando…'; clearTimeout(st.timer); st.timer = setTimeout(save, 900); };
   const conflict = msg => {
     status.textContent = 'Outra pessoa editou';
     const d2 = sheet(`<p class="sheet-title">A nota mudou</p><p>${esc(msg)} O que você quer fazer?</p>
@@ -345,7 +353,7 @@ export async function viewNote(id) {
     d2.addEventListener('click', e => {
       const c = e.target.closest('[data-c]')?.dataset.c; if (!c) return; d2.close();
       if (c === 'keep') save(true);
-      else { st.dirty = false; st.cleanup?.(); current = null; viewNote(id); }
+      else { st.dirty = false; rascunho(id, null); st.cleanup?.(); current = null; viewNote(id); }
     });
   };
   ed.addEventListener('toggle', e => { if (e.target.classList?.contains('vchip') && e.target.open) fillChip(e.target); }, true);
@@ -381,6 +389,7 @@ export async function viewNote(id) {
       }
     });
   };
+  if (st.dirty) save();
   if (isEmpty(ed)) { ed.focus(); const r = document.createRange(); r.selectNodeContents(ed.firstChild || ed); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
 }
 // ao sair da nota: salva o que falta; nota vazia é descartada (como no iPhone)
@@ -390,9 +399,9 @@ addEventListener('hashchange', () => {
   current = null;
   st.cleanup?.();
   const ed = document.getElementById('ed');
-  if (ed && isEmpty(ed)) { api('DELETE', `/docs/${st.id}`).catch(() => {}); return; }
+  if (ed && isEmpty(ed)) { rascunho(st.id, null); api('DELETE', `/docs/${st.id}`).catch(() => {}); return; }
   const body = ed ? fromEditor(ed) : st.body;
-  if (st.dirty || body !== st.body) api('PATCH', `/docs/${st.id}`, { body, base: st.base }).catch(e => toast(e.status === 409 ? 'A nota tinha mudado; suas últimas edições não foram salvas.' : 'A nota não salvou. Verifique a conexão.'));
+  if (st.dirty || body !== st.body) api('PATCH', `/docs/${st.id}`, { body, base: st.base }).then(() => rascunho(st.id, null)).catch(e => toast(e.status === 409 ? 'A nota tinha mudado; suas últimas edições não foram salvas.' : 'Sem conexão. A nota ficou guardada neste aparelho: abra de novo com internet para enviar.'));
 });
 function insertChip(ed, anchor, ref, onChange) {
   const chip = chipEl(ref); if (!chip) return;

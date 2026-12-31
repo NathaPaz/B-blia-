@@ -17,11 +17,14 @@ A barra de navegação tem **Hoje · Bíblia · Ler · Grupos · Eu**. O botão 
   - busca que entende referências (“jo 3 16”, “1co13”), nomes de livros, palavras e frases entre aspas, com filtro por testamento e por livro. As buscas recentes ficam só no aparelho;
   - estante com os 66 livros (ou lista com resumo): a cor é o tipo do livro, a largura segue o número de capítulos e a fita dourada mostra quanto já foi lido;
   - página de cada livro com autor, época, resumo, capítulos para começar e os que têm mapa. Os textos estão em `js/biblia/livros.js`;
+  - títulos dos trechos (“O filho pródigo”) no leitor, na página do livro e na busca, escritos para este app em `data/titulos.json`. Dá para esconder em **Aa**;
+  - na busca, “Os mais lembrados” usa `data/peso.txt`: quantas ligações cada versículo recebe no OpenBible.info (CC BY 4.0);
   - passagens por assunto, tiradas de `TOPICS`;
   - capítulos lidos coloridos.
 
   No leitor, o capítulo abre com o número grande, como numa Bíblia impressa. Você toca em um ou vários versículos para marcar em 6 cores (como um marca-texto), anotar, enviar ao grupo, criar uma imagem ou copiar.
   **Painel de leitura:** fundo (Linho, Sépia, Noite, Preto ou automático), tamanho, espaço entre linhas, letra, números e um versículo por linha, com amostra na hora; tempo que falta; ponto onde parou; **Ouvir**, com a voz do próprio aparelho; conversas do grupo marcadas no versículo; e **Textos ligados**, com outras passagens sobre o mesmo assunto.
+- **Sem internet:** a leitura marcada fica guardada no aparelho e segue para o servidor quando a conexão volta.
 - **Planos:**
   - **12 temas em 7 dias**: Ansiedade, Amor, Cura, Esperança, Medo, Raiva, Tristeza, Perdão, Gratidão, Família, Fé e Sabedoria;
   - **15 planos da Bíblia**, inclusive o **cronológico**, cada um com uma mini-faixa mostrando que parte da Bíblia percorre.
@@ -120,7 +123,7 @@ public/                 site (o que o navegador baixa)
   js/arrasto.js          arrastar para o lado muda de capítulo na Bíblia
   js/path.js             a faixa dos 66 livros (o caminho)
   js/inicio/             o céu da tela inicial
-  js/biblia/             busca, estante e apresentação dos livros
+  js/biblia/             busca, estante, títulos dos trechos e apresentação dos livros
   js/grupo/              mural, oração, notas do grupo e perguntas do dia
   js/leitura/            painel do texto, ouvir, progresso, conversas no versículo e fim do dia
   data/ref/              ligações entre versículos: OpenBible.info (CC BY 4.0), as 8 mais votadas de cada versículo
@@ -157,7 +160,9 @@ Com `npm install` feito na pasta, dá para usar:
 
 O banco de dados não precisa de passo manual: no primeiro deploy, o Cloudflare cria o banco D1 `biblia` sozinho, e o próprio app cria e atualiza as tabelas (veja `src/schema.js`).
 
-Sempre que publicar uma versão nova, mude `VERSION` em `public/sw.js` para os celulares receberem a atualização.
+Sempre que publicar uma versão nova, mude `VERSION` em `public/sw.js` para os celulares receberem a atualização. Se corrigir o texto de algum livro da Bíblia, aumente também o número em `DATA`.
+
+Com internet lenta, o app abre com a cópia guardada no aparelho e se atualiza por trás. Leituras marcadas e notas escritas sem internet ficam no aparelho e são enviadas quando a conexão volta.
 
 ## Testar no computador
 
@@ -182,7 +187,7 @@ Abra http://localhost:8788 e crie uma conta. Para testar com duas pessoas, use d
 
 Todas as Escrituras citadas são da **Bíblia Livre (BLIVRE)**, Copyright © Diego Santos, Mario Sérgio e Marco Teles, https://sites.google.com/site/biblialivre/ (fevereiro de 2018). Licença Creative Commons Atribuição 3.0 Brasil (http://creativecommons.org/licenses/by/3.0/br/). Reprodução permitida.
 
-O app usa a edição Textus Receptus, sem as notas de rodapé. O texto foi convertido a partir de https://github.com/blivre/biblialivre e passou por nove correções de defeitos do arquivo-fonte:
+O app usa a edição Textus Receptus, sem as notas de rodapé. O texto foi convertido a partir de https://github.com/blivre/biblialivre e passou por uma limpeza automática (71 espaços antes de hífen, como “disse -lhe”; 165 espaços que faltavam depois da pontuação; 50 palavras repetidas por engano, como “eis que que”) e por nove correções de defeitos do arquivo-fonte:
 
 - **Mc 5:19:** o versículo estava junto do 5:18 e foi separado.
 - **Lc 7:28:** um trecho que faltava foi completado com o texto da própria Bíblia Livre.

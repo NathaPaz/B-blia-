@@ -7,6 +7,7 @@ import { cercaTexto } from './leitura/leitura.js';
 import { genreOf, chaptersRead, readPerBook } from './path.js';
 import { TOPICS, planUnits } from './plans.js';
 import { INDICE } from './mapa/indice.js';
+import { titulos, titulosDe } from './biblia/titulos.js';
 import { LIVROS } from './biblia/livros.js';
 import { caixaBusca, ligaBusca } from './biblia/busca.js';
 import { estanteHTML, ligaEstante, CAPA } from './biblia/estante.js';
@@ -23,13 +24,14 @@ export function viewBible() {
   $view.innerHTML = `
     <header class="biblia-topo"><h1 class="page-title">Bíblia</h1>${caixaBusca()}</header>
     <div id="books">
-      ${last ? `<a class="retoma" href="#/biblia/${last[0]}/${last[1]}" style="--capa:${CAPA[genreOf(bookIdx(last[0])).id]}"><span class="grow"><span>Continue de onde parou</span><b>${esc(lb.name)} ${last[1]}</b>${assunto(...last) ? `<span>${esc(assunto(...last))}</span>` : ''}</span>${ICON.chevron}</a>` : ''}
+      ${last ? `<a class="retoma" href="#/biblia/${last[0]}/${last[1]}" style="--capa:${CAPA[genreOf(bookIdx(last[0])).id]}"><span class="grow"><span>Continue de onde parou</span><b>${esc(lb.name)} ${last[1]}</b><span id="retomaT">${esc(assunto(...last))}</span></span>${ICON.chevron}</a>` : ''}
       ${rec.length ? `<div class="recentes" role="group" aria-label="Abertos há pouco"><span>Há pouco</span>${rec.map(([k, c]) => `<a href="#/biblia/${k}/${c}">${esc(S.books[bookIdx(k)].name)} ${c}</a>`).join('')}</div>` : ''}
       <div id="estante">${estanteHTML(per)}</div>
       <h2 class="sec">Quando você precisar</h2>
       <div class="sg-ideias">${TOPICS.map(t => `<button type="button" data-tema="${t.id}">${esc(t.title)}</button>`).join('')}</div>
       <p class="est-dica">Tradução: Bíblia Livre.</p>
     </div>`;
+  if (last) titulosDe(...last).then(t => { const e = document.getElementById('retomaT'), x = Object.values(t)[0]; if (e && x) e.textContent = x; });
   ligaEstante(document.getElementById('estante'), per);
   ligaBusca(document.getElementById('books'));
   $view.querySelectorAll('[data-tema]').forEach(x => { x.onclick = () => temaSheet(TOPICS.find(t => t.id === x.dataset.tema)); });
@@ -63,10 +65,25 @@ export function viewChapters(code) {
     <dl class="ficha"><div><dt>Quem escreveu</dt><dd>${esc(autor)}</dd></div><div><dt>Quando</dt><dd>${esc(epoca)}</dd></div><div><dt>Tamanho</dt><dd>${n} ${n === 1 ? 'capítulo' : 'capítulos'}, cerca de ${tempo} de leitura</dd></div></dl>
     ${n > 1 ? `<h2 class="sec">Por onde começar</h2><ul class="chaves">${chave.map(([c, t]) => `<li><a href="#/biblia/${code}/${c}"><i style="--c:${g.color}">${c}</i><span class="grow">${esc(t)}</span>${lido(c) ? `<span class="lido">${ICON.check}<span class="sr">lido</span></span>` : ''}</a></li>`).join('')}</ul>` : ''}
     <h2 class="sec">Capítulos${lidos ? `<span class="muted small">${lidos} de ${n} lidos</span>` : ''}</h2>
+    ${n > 1 ? `<div class="alterna caps-modo" role="group" aria-label="Como ver os capítulos"><button type="button" data-caps="n">Números</button><button type="button" data-caps="t">Assuntos</button></div>` : ''}
+    <div id="capsT"></div>
     <div class="chapter-grid" style="--c:${g.color}">${b.words.map((_, i) => { const c = i + 1; return `<a href="#/biblia/${code}/${c}" class="${lido(c) ? 'read' : ''}${aqui === c ? ' aqui' : ''}" aria-label="Capítulo ${c}${lido(c) ? ', lido' : ''}${mapas.has(c) ? ', com mapa' : ''}">${c}${mapas.has(c) ? '<i class="tem-mapa"></i>' : ''}</a>`; }).join('')}</div>
     ${mapas.size || lidos ? `<p class="grade-leg">${lidos ? `<span><i class="q" style="--c:${g.color}"></i>Já lido</span>` : ''}${mapas.size ? '<span><i class="tem-mapa"></i>Tem mapa da época</span>' : ''}</p>` : ''}
     ${caps.length ? `<h2 class="sec">Suas marcas neste livro</h2><div class="recentes solto">${caps.map(c => { const v = marcas.filter(x => x.chapter === c).map(x => x.verse); return `<a href="#/biblia/${code}/${c}/${v[0]}">${esc(verseRef(code, c, v))}</a>`; }).join('')}</div>` : ''}
     <nav class="chapter-nav" aria-label="Outros livros">${viz(bi - 1) || '<span></span>'}${viz(bi + 1) || ''}</nav>`;
+  // capítulos em números ou com o assunto de cada trecho
+  const box = document.getElementById('capsT'), grade = $view.querySelector('.chapter-grid');
+  const mostra = async () => {
+    const porTema = n === 1 || prefs.caps === 't';
+    $view.querySelectorAll('[data-caps]').forEach(x => x.setAttribute('aria-pressed', (x.dataset.caps === 't') === porTema));
+    grade.hidden = porTema; box.hidden = !porTema;
+    if (!porTema || box.innerHTML) return;
+    const t = (await titulos())[code] || {};
+    if (!Object.keys(t).length) { box.innerHTML = '<p class="muted small">Os assuntos não carregaram. Verifique a conexão.</p>'; grade.hidden = false; return; }
+    box.innerHTML = `<ol class="assuntos" style="--c:${g.color}">${b.words.map((_, i) => { const c = i + 1; return `<li><a class="as-n${lido(c) ? ' read' : ''}" href="#/biblia/${code}/${c}" aria-label="Capítulo ${c}${lido(c) ? ', lido' : ''}">${c}</a><div>${Object.entries(t[c] || {}).map(([v, x]) => `<a href="#/biblia/${code}/${c}${+v > 1 ? `/${v}` : ''}">${esc(x)}${+v > 1 ? ` <span>${v}</span>` : ''}</a>`).join('')}</div></li>`; }).join('')}</ol>`;
+  };
+  $view.querySelectorAll('[data-caps]').forEach(x => { x.onclick = () => { prefs.caps = x.dataset.caps; savePrefs(); mostra(); }; });
+  mostra();
 }
 
 export async function viewChapter(code, c, focusV) {

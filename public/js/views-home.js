@@ -7,14 +7,19 @@ import {
 } from './core.js';
 import { imageSheet, shareToCommunity, noteSheet } from './reader.js';
 import { ribbonHTML, legendHTML, chaptersRead, planCover, genreOf } from './path.js';
+import { assuntos } from './biblia/titulos.js';
 import { ceuHTML } from './inicio/ceu.js';
 import { ligacoesSheet } from './leitura/leitura.js';
 import { GI, rostos, firstName } from './grupo/mural.js';
 import { isStudy, studyThumb, studyTitle } from './estudos/estudo.js';
 import { pushState, enablePush, setBadge } from './push.js';
 
+// sem internet, vale a última conta que chegou (só desta pessoa)
+const STATS = 'biblia-stats-v1';
+export function statsGuardadas() { try { const g = JSON.parse(localStorage.getItem(STATS)); if (!S.stats && g?.eu === S.me.user.id) S.stats = g.st; } catch {} }
 export async function loadStats() {
-  try { S.stats = await api('GET', `/stats?today=${toISO(todayDate())}`); } catch {}
+  try { S.stats = await api('GET', `/stats?today=${toISO(todayDate())}`); localStorage.setItem(STATS, JSON.stringify({ eu: S.me.user.id, st: S.stats })); }
+  catch { statsGuardadas(); }
 }
 export async function loadUnread() {
   try { const n = await api('GET', '/notifications'); S.unread = n.filter(x => !x.read_at).length; setBadge(S.unread); } catch {}
@@ -68,6 +73,7 @@ function leituraHTML(plan) {
     ${leuHoje && !atras ? `<p class="hl-feito">${ICON.check}Leitura de hoje feita</p>` : ''}
     ${isStudy(plan.kind) ? `<a class="hoje-estudo" href="${url}">${studyThumb(plan.kind, i, false)}<b>${esc(studyTitle(plan.kind, i))}</b></a>` : ''}
     <h2${isStudy(plan.kind) ? ' class="menor"' : ''}>${partesDe(units).map(esc).join('<br>')}</h2>
+    ${isStudy(plan.kind) ? '' : '<p class="hl-temas" hidden></p>'}
     <p class="hl-meta">Dia ${i + 1} de ${info.days.length}, ${minutes(wordsOf(units))} min de leitura</p>
     ${aviso ? `<p class="hl-aviso">${aviso}</p>` : ''}
     <a class="btn ${leuHoje && !atras ? 'secondary' : 'primary'}" href="${url}">${ponto ? `Continuar de ${esc(verseRef(ponto[1], +ponto[2], +ponto[3]))}` : leuHoje && !atras ? 'Adiantar a leitura' : 'Ler agora'}</a>
@@ -143,6 +149,7 @@ export async function viewToday() {
     </section>`;
 
   bindPushCard();
+  if (info && !info.finished) assuntos(info.days[info.next]).then(l => { const e = $view.querySelector('.hl-temas'); if (e && l.length) { e.textContent = l.slice(0, 3).join(', '); e.hidden = false; } });
   if (lem) verseText(lem.b, lem.c, lem.v).then(t => { const e = document.getElementById('lemText'); if (e) e.textContent = t; }).catch(() => {});
   espiaGrupos(plan);
   const text = await verseText(code, c, verses).catch(() => '');

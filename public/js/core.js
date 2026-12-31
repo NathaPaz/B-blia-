@@ -21,6 +21,7 @@ export function applyTheme() {
   root.dataset.papel = t === 'light' ? (prefs.paper || 'linho') : (prefs.night || 'noite');
   root.dataset.letra = prefs.font || 'serif';
   root.classList.toggle('sem-numeros', prefs.nums === false);
+  root.classList.toggle('sem-titulos', prefs.titulos === false);
   root.classList.toggle('verso-linha', !!prefs.linha);
   root.style.setProperty('--reader-line', prefs.lines || 1.8);
   document.querySelector('meta[name=theme-color]')?.setAttribute('content', { linho: '#f5f6f1', sepia: '#f3e9d6', noite: '#111725', preto: '#000000' }[root.dataset.papel]);
@@ -35,7 +36,7 @@ export async function api(method, path, body) {
     try { return await window.DEMO_API(method, path, body); }
     catch (e) {
       if (e.status === 401 && S.me) { S.me = null; S.render(); }
-      throw new ApiError(e.status || 500, e.message || 'Algo deu errado');
+      throw new ApiError(e.status ?? 500, e.message || 'Algo deu errado');
     }
   }
   let res;
@@ -59,9 +60,30 @@ export const fail = e => toast(e.message || 'Algo deu errado');
 const SNAP_KEY = 'biblia-me-cache';
 export function setMe(data) {
   data.plans.forEach(p => { if (Array.isArray(p.done)) p.done = Object.fromEntries(p.done.map(d => (Array.isArray(d) ? d : [d, 1]))); });
+  for (const x of fila()) { const p = data.plans.find(y => y.id === x.p); if (p) { if (x.v) p.done[x.i] ||= x.em; else delete p.done[x.i]; } }
   S.me = data;
   persist();
 }
+/* Leituras marcadas sem internet: ficam guardadas aqui e seguem para o servidor quando a conexão volta. */
+const FILA = 'biblia-fila-v1';
+function fila(nova) {
+  try { if (nova) localStorage.setItem(FILA, JSON.stringify(nova)); return nova || JSON.parse(localStorage.getItem(FILA) || '[]'); } catch { return nova || []; }
+}
+let enviando = false;
+export async function enviaFila() {
+  if (enviando || !S.me) return;
+  enviando = true;
+  let n = 0;
+  try {
+    for (const x of fila().filter(y => y.u === S.me.user.id)) {
+      try { await api('PUT', `/plans/${x.p}/days/${x.i}`, { done: x.v }); n++; }
+      catch (e) { if (!e.status || e.status >= 500 || e.status === 429 || e.status === 401) break; } // plano apagado: descarta
+      fila(fila().filter(y => !(y.p === x.p && y.i === x.i && y.em === x.em)));
+    }
+  } finally { enviando = false; }
+  if (n) toast(n === 1 ? 'A leitura feita sem internet foi enviada' : `${n} leituras feitas sem internet foram enviadas`);
+}
+addEventListener('online', () => enviaFila());
 export function persist() {
   if (!S.me) return;
   try { localStorage.setItem(SNAP_KEY, JSON.stringify({ ...S.me, plans: S.me.plans.map(p => ({ ...p, done: Object.entries(p.done).map(([d, t]) => [+d, t]) })) })); } catch {}
@@ -185,6 +207,18 @@ export function sheet(html, cls = '') {
   d.close = () => { document.removeEventListener('keydown', tecla); removeEventListener('hashchange', mudou); d.remove(); d.onclose?.(); };
   d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-close]')) d.close(); });
   document.body.appendChild(d);
+  // o foco entra na janela, fica nela e volta para onde estava
+  const antes = document.activeElement, jan = d.firstElementChild;
+  jan.tabIndex = -1; jan.focus({ preventScroll: true });
+  d.addEventListener('keydown', e => {
+    if (e.key !== 'Tab') return;
+    const l = [...d.querySelectorAll('a[href], button, input, textarea, select, summary, [tabindex="0"]')].filter(x => !x.disabled && x.offsetParent);
+    if (!l.length) return;
+    const u = l[l.length - 1], a = document.activeElement;
+    if (e.shiftKey && (a === l[0] || a === jan)) { e.preventDefault(); u.focus(); } else if (!e.shiftKey && a === u) { e.preventDefault(); l[0].focus(); }
+  });
+  const fecha = d.close;
+  d.close = () => { const dentro = d.contains(document.activeElement); fecha(); if (dentro && antes?.isConnected) antes.focus({ preventScroll: true }); };
   return d;
 }
 export function ask(msg, okLabel = 'Confirmar', danger = false) {
@@ -240,9 +274,15 @@ export const activePlan = () => {
 export async function toggleDay(plan, i, value) {
   const v = value ?? !plan.done[i];
   if (v) plan.done[i] = Date.now(); else delete plan.done[i];
+  S.mexeu = true;
   persist();
   try { await api('PUT', `/plans/${plan.id}/days/${i}`, { done: v }); }
-  catch (e) { if (v) delete plan.done[i]; else plan.done[i] = Date.now(); persist(); fail(e); S.render(true); return; }
+  catch (e) {
+    if (e.status === 0) { // sem internet: vale do mesmo jeito e segue depois
+      fila([...fila().filter(x => !(x.p === plan.id && x.i === +i)), { u: S.me.user.id, p: plan.id, i: +i, v, em: Date.now() }]);
+      if (v && Object.keys(plan.done).length < planDays(plan).length) { toast('Marcado. Será enviado quando houver internet'); return; }
+    } else { if (v) delete plan.done[i]; else plan.done[i] = Date.now(); persist(); fail(e); S.render(true); return; }
+  }
   if (v && Object.keys(plan.done).length === planDays(plan).length) toast('Parabéns! Você concluiu o plano 🎉');
 }
 // Cor de marca para grupos (sem imagens): tom estável a partir do nome

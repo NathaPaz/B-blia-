@@ -1,6 +1,7 @@
 // Busca da Bíblia: entende referências ("jo 3 16", "1co13"), nomes de livros, palavras e "frases exatas".
 import { S, esc, getBook, bookIdx, stripTags, prefs, savePrefs, ICON } from '../core.js';
 import { genreOf } from '../path.js';
+import { titulos } from './titulos.js';
 
 export const norm = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const APELIDOS = { SNG: ['cantico dos canticos', 'canticos', 'cantico'], ACT: ['atos dos apostolos'], REV: ['revelacao'], PSA: ['salmo', 'sal'], ECC: ['coelet'], PHM: ['filemon', 'filemao'], HAB: ['habacuc'], PRO: ['prov'], MAT: ['mat'], PHP: ['filip'], DEU: ['deut'], JOB: ['job'] };
@@ -38,13 +39,15 @@ export const nomeRef = r => `${r.b.name}${r.c ? ` ${r.c}` : ''}${r.v ? `:${r.v}$
 export const urlRef = r => `#/biblia/${r.b.id}${r.c ? `/${r.c}` : ''}${r.v ? `/${r.v}` : ''}`;
 
 /* ---------- palavras ---------- */
-let index = null;
+let index = null, peso = '';
 async function montaIndice(aviso) {
   if (index) return index;
+  // peso: quanto cada versículo é citado por outros (OpenBible.info, CC BY 4.0). Um algarismo por versículo, na ordem da Bíblia.
+  peso = await fetch('data/peso.txt').then(r => (r.ok ? r.text() : '')).catch(() => '');
   const out = []; let k = 0;
   for (const b of S.books) {
     const data = await getBook(b.id);
-    data.chapters.forEach((vs, ci) => vs.forEach((t, vi) => { const plain = stripTags(t); out.push({ b: b.id, c: ci + 1, v: vi + 1, t: plain, n: norm(plain) }); }));
+    data.chapters.forEach((vs, ci) => vs.forEach((t, vi) => { const plain = stripTags(t); out.push({ b: b.id, c: ci + 1, v: vi + 1, t: plain, n: norm(plain), p: +peso[out.length] || 0 }); }));
     aviso?.(++k);
   }
   return (index = out);
@@ -76,6 +79,14 @@ export async function procura(texto, aviso) {
   const frase = resto.join(' '), inteiras = palavras.map(w => new RegExp('\\b' + escR(w) + '\\b'));
   const peso = x => (resto.length > 1 && x.n.replace(/[^a-z0-9]+/g, ' ').includes(frase) ? 0 : inteiras.every(q => q.test(x.n)) ? 1 : 2);
   return { ...r, parecido, hits: r.hits.map((x, i) => [peso(x), i, x]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]) };
+}
+// trechos cujo título (ou título + nome do livro) tem as palavras procuradas
+async function procuraTrechos(texto) {
+  const ws = norm(texto).split(/[^a-z0-9]+/).filter(w => w.length > 2 && !VAZIAS.has(w)).map(raiz), t = await titulos(), o = [];
+  if (!ws.length) return o;
+  const rs = ws.map(w => new RegExp('\\b' + escR(w)));
+  for (const b of S.books) for (const [c, vs] of Object.entries(t[b.id] || {})) for (const [v, x] of Object.entries(vs)) if (rs.every(r => r.test(norm(x)))) o.push({ b, c, v, x });
+  return o;
 }
 function marca(x, res) {
   const sp = [];
@@ -138,14 +149,17 @@ export function ligaBusca(corpo) {
     ultima = t; guarda(t); corpo.hidden = true;
     const meu = ++pedido;
     res.innerHTML = '<p class="loading">Procurando…</p>';
-    let r;
-    try { r = await procura(t, n => { if (n % 6 === 0 && meu === pedido && res.isConnected) res.innerHTML = `<p class="loading">Abrindo a Bíblia para a busca, ${Math.round(n / 66 * 100)}%</p>`; }); }
+    let r, tr = [];
+    try { tr = await procuraTrechos(t); r = await procura(t, n => { if (n % 6 === 0 && meu === pedido && res.isConnected) res.innerHTML = `<p class="loading">Abrindo a Bíblia para a busca, ${Math.round(n / 66 * 100)}%</p>`; }); }
     catch { if (res.isConnected && meu === pedido) res.innerHTML = '<p class="loading">Não deu para abrir todos os livros. Verifique a conexão e tente de novo.</p>'; return; }
     if (meu !== pedido || !res.isConnected || q.value.trim() !== t) return;
-    mostra(r, t, refs.filter(x => x.k === 1)[0]);
+    mostra(r, t, refs.filter(x => x.k === 1)[0], tr);
   }
-  function mostra(r, t, livro) {
-    const topo = livro ? `<a class="res-livro" href="${urlRef(livro)}" style="--c:${genreOf(bookIdx(livro.b.id)).color}"><i>${esc(livro.b.abbr)}</i><span>Abrir o livro de <b>${esc(livro.b.name)}</b></span>${ICON.chevron}</a>` : '';
+  function mostra(r, t, livro, tr) {
+    const trecho = x => `<li><a href="#/biblia/${x.b.id}/${x.c}${+x.v > 1 ? `/${x.v}` : ''}" style="--c:${genreOf(bookIdx(x.b.id)).color}"><b>${esc(x.x)}</b><span>${esc(x.b.name)} ${x.c}${+x.v > 1 ? `:${x.v}` : ''}</span></a></li>`;
+    const trechos = tr.length ? `<h2 class="res-n">${tr.length === 1 ? 'Um trecho' : 'Trechos'} sobre isso</h2><ul class="trechos">${tr.slice(0, 4).map(trecho).join('')}</ul>${tr.length > 4 ? `<details class="mais-tr"><summary>Ver mais ${tr.length - 4}</summary><ul class="trechos">${tr.slice(4, 60).map(trecho).join('')}</ul></details>` : ''}` : '';
+    const topo = (livro ? `<a class="res-livro" href="${urlRef(livro)}" style="--c:${genreOf(bookIdx(livro.b.id)).color}"><i>${esc(livro.b.abbr)}</i><span>Abrir o livro de <b>${esc(livro.b.name)}</b></span>${ICON.chevron}</a>` : '') + trechos;
+    if (tr.length && (r.parecido || !r.hits.length)) { res.innerHTML = topo; res.onclick = null; return; } // o trecho certo vale mais que palavras parecidas
     if (!r.hits.length) {
       res.innerHTML = `${topo}<div class="res-vazio"><h2>Nenhum versículo com isso</h2><p>A Bíblia Livre pode usar outra palavra. Tente só uma palavra, sem as aspas, ou um destes assuntos.</p><div class="sg-ideias">${IDEIAS.map(x => `<button type="button" data-q="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>`;
       res.onclick = e => { const b = e.target.closest('[data-q]'); if (b) { q.value = b.dataset.q; envia(false); } };
@@ -159,12 +173,15 @@ export function ligaBusca(corpo) {
       for (const x of base) conta[x.b] = (conta[x.b] || 0) + 1;
       if (cod && !conta[cod]) cod = '';
       const l = cod ? base.filter(x => x.b === cod) : base;
+      const linha = x => `<a class="result" href="#/biblia/${x.b}/${x.c}/${x.v}" style="--c:${genreOf(bookIdx(x.b)).color}"><b>${esc(S.books[bookIdx(x.b)].name)} ${x.c}:${x.v}</b><span>${marca(x, r.res)}</span></a>`;
+      const conhecidos = l.length > 8 ? l.slice().sort((a, b) => b.p - a.p).slice(0, 3).filter(x => x.p > 5) : [];
       const cods = S.books.filter(b => conta[b.id]);
       res.innerHTML = `${topo}<h2 class="res-n">${l.length === 1 ? '1 versículo' : `${l.length.toLocaleString('pt-BR')} versículos`} com ${esc(t)}</h2>
         ${r.parecido ? '<p class="muted small" style="margin:0 0 10px">Não achei exatamente assim. Estes têm palavras parecidas.</p>' : ''}
-        <div class="res-filtros"><div class="partes" role="group" aria-label="Filtrar por testamento">${[['', 'Toda', r.hits.length], ['at', 'Antigo', nAT], ['nt', 'Novo', nNT]].map(([k, n, c]) => `<button type="button" data-parte="${k}" aria-pressed="${parte === k}"${c ? '' : ' disabled'}>${n} <span>${c.toLocaleString('pt-BR')}</span></button>`).join('')}</div>
+        <div class="res-filtros"><div class="alterna" role="group" aria-label="Filtrar por testamento">${[['', 'Toda', r.hits.length], ['at', 'Antigo', nAT], ['nt', 'Novo', nNT]].map(([k, n, c]) => `<button type="button" data-parte="${k}" aria-pressed="${parte === k}"${c ? '' : ' disabled'}>${n} <span>${c.toLocaleString('pt-BR')}</span></button>`).join('')}</div>
           ${cods.length > 1 || cod ? `<label class="res-livros"><span class="sr">Filtrar por livro</span><select><option value="">Todos os livros</option>${cods.map(b => `<option value="${b.id}"${b.id === cod ? ' selected' : ''}>${esc(b.name)} (${conta[b.id]})</option>`).join('')}</select></label>` : ''}</div>
-        ${l.slice(0, ate).map(x => `<a class="result" href="#/biblia/${x.b}/${x.c}/${x.v}" style="--c:${genreOf(bookIdx(x.b)).color}"><b>${esc(S.books[bookIdx(x.b)].name)} ${x.c}:${x.v}</b><span>${marca(x, r.res)}</span></a>`).join('')}
+        ${conhecidos.length ? `<h3 class="res-sub">Os mais lembrados</h3>${conhecidos.map(linha).join('')}<h3 class="res-sub">Todos</h3>` : ''}
+        ${l.slice(0, ate).map(linha).join('')}
         ${l.length > ate ? '<button type="button" class="btn secondary" data-mais style="margin-top:16px">Mostrar mais</button>' : ''}`;
     };
     res.onclick = e => {
