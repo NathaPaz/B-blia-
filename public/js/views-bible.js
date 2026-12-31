@@ -3,6 +3,7 @@ import { S, $view, esc, setHeader, setTab, prefs, savePrefs, getBook, bookIdx, s
 import { renderChapters, bindReader, fontButton } from './reader.js';
 import { mapButton, ligaMapas } from './mapa/mapa.js';
 import { ligaArrasto } from './arrasto.js';
+import { cercaTexto } from './leitura/leitura.js';
 import { GENRES, genreOf, chaptersRead, readPerBook, ribbonHTML } from './path.js';
 
 /* ---------- busca ---------- */
@@ -114,6 +115,7 @@ export async function viewChapter(code, c, focusV) {
   if (location.hash !== here) return;
   $view.querySelector('.reader').innerHTML = html;
   ligaMapas($view.querySelector('.reader'));
+  cercaTexto($view.querySelector('.reader'), [[code, c]], { depois: next && `#/biblia/${next[0]}/${next[1]}`, focado: !!focusV });
   if (focusV) {
     const el = document.getElementById(`v-${code}-${c}-${focusV}`);
     if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); }

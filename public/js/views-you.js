@@ -1,4 +1,5 @@
 // Eu: diário (marcações, anotações e leituras), mapa do ano, marcos do caminho e ajustes.
+import { fundosHTML, mudaFundo } from './leitura/texto.js';
 import { pushState, pushHelp, enablePush, disablePush, forgetDevice } from './push.js';
 import {
   S, $view, api, fail, toast, esc, ask, sheet, setHeader, setTab, avatar, timeAgo, prefs, savePrefs, applyTheme, ICON, HL, HL_NAMES,
@@ -154,7 +155,7 @@ export async function viewSettings() {
       <a href="#/notificacoes">${ICON.bell}<span class="grow">Avisos dos grupos</span>${ICON.chevron}</a>
       <a href="#/grupos">${ICON.people}<span class="grow">Meus grupos</span>${ICON.chevron}</a>
       <a href="#/instalar">${ICON.share}<span class="grow">Como instalar em outro aparelho</span>${ICON.chevron}</a>
-      <div class="field"><span>Aparência</span><div class="seg-mini">${[['light', 'Dia'], ['dark', 'Noite'], ['auto', 'Automático']].map(([k, l]) => `<button data-t="${k}" aria-pressed="${prefs.theme === k}">${l}</button>`).join('')}</div></div>
+      <p class="muted small" style="margin:14px 0 0">Fundo do app</p>${fundosHTML()}
       <div class="field"><span>Tamanho da letra</span><div class="stepper"><button data-f="-1" aria-label="Diminuir">A−</button><b id="fsz">${prefs.fontSize}</b><button data-f="1" aria-label="Aumentar">A+</button></div></div>
     </div>
     <h2 class="sec">Notificações no celular</h2>
@@ -171,7 +172,7 @@ export async function viewSettings() {
     <h2 class="sec">Sobre o texto</h2>
     <p class="credits">Todas as Escrituras citadas são da <b>Bíblia Livre (BLIVRE)</b>, Copyright © Diego Santos, Mario Sérgio e Marco Teles, <a href="https://sites.google.com/site/biblialivre/" target="_blank" rel="noopener">sites.google.com/site/biblialivre</a>, fevereiro de 2018. Licença <a href="https://creativecommons.org/licenses/by/3.0/br/" target="_blank" rel="noopener">Creative Commons Atribuição 3.0 Brasil</a>. Reprodução permitida. Edição Textus Receptus, sem notas de rodapé.</p>
     <p class="credits">A ordem cronológica é aproximada e organizada por capítulos. <a href="privacidade.html">Privacidade</a></p>`;
-  $view.querySelectorAll('[data-t]').forEach(b => (b.onclick = () => { prefs.theme = b.dataset.t; savePrefs(); applyTheme(); viewSettings(); }));
+  $view.querySelectorAll('[data-fundo]').forEach(b => (b.onclick = () => { mudaFundo(b.dataset.fundo); viewSettings(); }));
   $view.querySelectorAll('[data-f]').forEach(b => (b.onclick = () => { prefs.fontSize = Math.min(30, Math.max(14, prefs.fontSize + +b.dataset.f)); savePrefs(); applyTheme(); document.getElementById('fsz').textContent = prefs.fontSize; }));
   pushSettings(document.getElementById('pushBox'));
   document.getElementById('resetDemo')?.addEventListener('click', () => window.resetDemo());

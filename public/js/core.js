@@ -16,8 +16,14 @@ try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'));
 export const savePrefs = () => { try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {} };
 export function applyTheme() {
   const t = prefs.theme === 'auto' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : prefs.theme;
-  document.documentElement.dataset.theme = t;
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', t === 'light' ? '#f5f6f1' : '#111725');
+  const root = document.documentElement;
+  root.dataset.theme = t;
+  root.dataset.papel = t === 'light' ? (prefs.paper || 'linho') : (prefs.night || 'noite');
+  root.dataset.letra = prefs.font || 'serif';
+  root.classList.toggle('sem-numeros', prefs.nums === false);
+  root.classList.toggle('verso-linha', !!prefs.linha);
+  root.style.setProperty('--reader-line', prefs.lines || 1.8);
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', { linho: '#f5f6f1', sepia: '#f3e9d6', noite: '#111725', preto: '#000000' }[root.dataset.papel]);
   document.documentElement.style.setProperty('--reader-size', prefs.fontSize + 'px');
 }
 applyTheme();

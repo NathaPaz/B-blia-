@@ -1,121 +1,17 @@
-// Grupos: lista e conversas, página do grupo (mural, caminho do grupo, convite), criar e convite.
+// Grupos: lista, criar, convite e a página do grupo (mural, leitura e notas).
 import { CATALOG } from './plans.js';
 import {
-  S, $view, api, fail, toast, esc, ask, sheet, setHeader, setTab, avatar, timeAgo, reloadMe, persist, prefs, savePrefs,
-  planInfo, planDef, durationLabel, labelFor, verseRef, shareOrCopy, appUrl, toISO, todayDate, dayDiff, fromISO, fmtLong, markColor, ICON,
+  S, $view, api, fail, toast, esc, ask, sheet, setHeader, setTab, avatar, timeAgo, reloadMe, prefs, savePrefs,
+  planInfo, planDef, durationLabel, labelFor, wordsOf, minutes, shareOrCopy, appUrl, toISO, todayDate, dayDiff, fromISO, addDays, fmtLong, markColor, ICON,
 } from './core.js';
 import { planConfigForm, bindPlanConfig } from './views-plans.js';
 import { ribbonHTML, planCover } from './path.js';
-import { notesListHTML, newNote } from './notes.js';
+import { GI, TIPOS, listaHTML, bindPosts, escrever, orarAgora, temRascunho, rostos, firstName } from './grupo/mural.js';
+import { notasHTML, bindNotas } from './grupo/notas.js';
+import { perguntaDoDia } from './grupo/perguntas.js';
 
-const range = (a, b) => { const r = []; for (let v = a; v <= (b || a); v++) r.push(v); return r; };
 const mark = (id, name, size = 46) => `<span class="group-mark" style="background:${markColor(id)};width:${size}px;height:${size}px">${esc(name.trim()[0]?.toUpperCase() || '?')}</span>`;
-
-/* ---------- publicações ---------- */
-// a mesma lista existe no servidor (src/api.js)
-export const REACTIONS = ['🙏', '❤️', '🙌', '🔥', '👏', '😂', '😮', '😢', '✝️', '🕊️', '📖', '💪', '🥹', '🤍', '😊', '🎉'];
-const SMILE_PLUS = '<svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><circle cx="11" cy="12.5" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="8.3" cy="10.8" r="1.1" fill="currentColor"/><circle cx="13.7" cy="10.8" r="1.1" fill="currentColor"/><path d="M7.8 14.6c1.6 2 4.8 2 6.4 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M19.5 2.5v5M17 5h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
-const firstName = n => (n || '').split(' ')[0];
-function reactGroups(p) {
-  const g = new Map();
-  for (const r of p.reactions || []) {
-    const x = g.get(r.emoji) || { n: 0, mine: false, names: [] };
-    x.n++; x.names.push(r.user_id === S.me.user.id ? 'você' : firstName(r.name)); if (r.user_id === S.me.user.id) x.mine = true;
-    g.set(r.emoji, x);
-  }
-  return [...g.entries()].sort((a, b) => b[1].n - a[1].n);
-}
-function reactsHTML(p) {
-  const groups = reactGroups(p);
-  return `<div class="reacts">${groups.map(([e, x]) => `<button class="react${x.mine ? ' mine' : ''}" data-react="${e}" aria-pressed="${x.mine}" aria-label="${e} ${x.n}: ${esc(x.names.join(', '))}" title="${esc(x.names.join(', '))}">${e}<span>${x.n}</span></button>`).join('')}
-    <button class="react-add" data-react-add aria-label="Reagir com emoji">${SMILE_PLUS}${groups.length ? '' : '<span>Reagir</span>'}</button></div>`;
-}
-export function postHTML(p, { showCommunity = false, isOwner = false } = {}) {
-  const canDel = p.user_id === S.me.user.id || isOwner || p.my_role === 'owner';
-  const verse = p.verse_book ? `<blockquote class="verse-card">${esc(p.verse_text)}
-    <cite><a href="#/biblia/${esc(p.verse_book)}/${p.verse_chapter}/${p.verse_from}">${esc(verseRef(p.verse_book, p.verse_chapter, range(p.verse_from, p.verse_to)))}</a>
-    <button class="link-btn small" data-savev>Marcar na minha Bíblia</button></cite></blockquote>` : '';
-  return `<article class="post" data-post="${p.id}">
-    <header>${avatar(p.author_name, p.author_picture, 38)}<div class="grow"><b>${esc(p.author_name)}</b><br>
-      <span class="muted small">${showCommunity ? `em <a href="#/comunidade/${p.community_id}">${esc(p.community_name)}</a>, ` : ''}${timeAgo(p.created_at)}</span></div>
-      ${canDel ? `<button class="icon-btn small" data-delpost aria-label="Apagar publicação">${ICON.close}</button>` : ''}</header>
-    ${p.text ? `<p class="post-text">${esc(p.text)}</p>` : ''}${verse}
-    ${reactsHTML(p)}
-    <div class="comments">${p.comments.map(cm => `<div class="comment">${avatar(cm.author_name, cm.author_picture, 26)}
-      <div class="grow"><b>${esc(cm.author_name)}</b> ${esc(cm.text)} <span class="muted small">${timeAgo(cm.created_at)}</span></div>
-      ${cm.user_id === S.me.user.id || isOwner || p.my_role === 'owner' ? `<button class="icon-btn small" data-delcom="${cm.id}" aria-label="Apagar comentário">${ICON.close}</button>` : ''}</div>`).join('')}
-      <form class="comment-form"><input maxlength="1000" placeholder="Responder…" aria-label="Responder"><button class="link-btn">Enviar</button></form>
-    </div>
-  </article>`;
-}
-async function setReaction(post, emoji, redraw) {
-  const me = S.me.user;
-  const mine = (post.reactions ||= []).find(r => r.user_id === me.id);
-  const next = mine?.emoji === emoji ? null : emoji;
-  const before = post.reactions;
-  post.reactions = post.reactions.filter(r => r.user_id !== me.id).concat(next ? [{ user_id: me.id, emoji: next, name: me.name }] : []);
-  redraw();
-  try { post.reactions = (await api('PUT', `/posts/${post.id}/reaction`, { emoji: next })).reactions; redraw(); }
-  catch (err) { post.reactions = before; redraw(); fail(err); }
-}
-function reactSheet(post, redraw) {
-  const mine = (post.reactions || []).find(r => r.user_id === S.me.user.id)?.emoji;
-  const groups = reactGroups(post);
-  const d = sheet(`<p class="sheet-title">Reagir</p>
-    <div class="react-grid">${REACTIONS.map(e => `<button data-pick="${e}" class="${e === mine ? 'mine' : ''}" aria-label="${e}" aria-pressed="${e === mine}">${e}</button>`).join('')}</div>
-    ${mine ? '<button class="link-btn small" data-pick-off style="margin-top:10px">Tirar minha reação</button>' : ''}
-    ${groups.length ? `<h3 class="sec" style="margin-top:20px">Quem reagiu</h3><ul class="react-who">${(post.reactions || []).slice().reverse().map(r => `<li><span>${r.emoji}</span>${esc(r.user_id === S.me.user.id ? 'Você' : r.name)}</li>`).join('')}</ul>` : ''}`);
-  d.addEventListener('click', e => {
-    const b = e.target.closest('[data-pick],[data-pick-off]'); if (!b) return;
-    d.close();
-    setReaction(post, 'pick' in b.dataset ? b.dataset.pick : mine, redraw);
-  });
-}
-export function bindPosts(container, getPosts, setPosts, redraw) {
-  // segurar o dedo na publicação também abre as reações
-  let hold = null;
-  container.addEventListener('pointerdown', e => {
-    const el = e.target.closest('[data-post]');
-    if (!el || e.target.closest('button,a,input,form,.verse-card')) return;
-    hold = setTimeout(() => { hold = 'done'; const post = getPosts().find(p => p.id === el.dataset.post); if (post) { navigator.vibrate?.(10); reactSheet(post, redraw); } }, 500);
-  });
-  const cancel = () => { if (hold && hold !== 'done') clearTimeout(hold); };
-  ['pointerup', 'pointercancel', 'pointermove'].forEach(t => container.addEventListener(t, e => { if (t !== 'pointermove' || Math.abs(e.movementY) > 3) cancel(); }));
-  container.addEventListener('contextmenu', e => { if (hold === 'done' || e.target.closest('[data-post]') && !e.target.closest('a,input')) e.preventDefault(); });
-  container.onclick = async e => {
-    if (hold === 'done') { hold = null; return; }
-    const t = e.target;
-    const el = t.closest('[data-post]');
-    if (!el) return;
-    const pid = el.dataset.post;
-    const post = getPosts().find(p => p.id === pid);
-    if (t.closest('[data-react]')) return setReaction(post, t.closest('[data-react]').dataset.react, redraw);
-    if (t.closest('[data-react-add]')) return reactSheet(post, redraw);
-    if (t.closest('[data-delpost]')) {
-      if (!await ask('Apagar esta publicação e as respostas?', 'Apagar', true)) return;
-      try { await api('DELETE', `/posts/${pid}`); setPosts(getPosts().filter(p => p.id !== pid)); redraw(); toast('Publicação apagada'); } catch (err) { fail(err); }
-    } else if (t.closest('[data-delcom]')) {
-      const cid = t.closest('[data-delcom]').dataset.delcom;
-      if (!await ask('Apagar este comentário?', 'Apagar', true)) return;
-      try { await api('DELETE', `/comments/${cid}`); post.comments = post.comments.filter(x => x.id !== cid); redraw(); } catch (err) { fail(err); }
-    } else if (t.closest('[data-savev]')) {
-      const verses = range(post.verse_from, post.verse_to);
-      try {
-        const rows = await api('POST', '/verses', { book: post.verse_book, chapter: post.verse_chapter, verses, color: 'yellow' });
-        S.me.verses = S.me.verses.filter(x => !(x.book === post.verse_book && x.chapter === post.verse_chapter && verses.includes(x.verse))).concat(rows);
-        persist(); toast('Marcado na sua Bíblia');
-      } catch (err) { fail(err); }
-    }
-  };
-  container.onsubmit = async e => {
-    e.preventDefault();
-    const f = e.target, pid = f.closest('[data-post]').dataset.post;
-    const text = f.querySelector('input').value.trim();
-    if (!text) return;
-    try { const cm = await api('POST', `/posts/${pid}/comments`, { text }); getPosts().find(p => p.id === pid).comments.push(cm); redraw(); }
-    catch (err) { fail(err); }
-  };
-}
+const pessoas = n => `${n} ${n === 1 ? 'pessoa' : 'pessoas'}`;
 
 /* ---------- aba Grupos ---------- */
 export async function viewGroups() {
@@ -129,17 +25,30 @@ export async function viewGroups() {
   const draw = () => {
     $view.innerHTML = `
       <h1 class="page-title">Grupos</h1>
-      <p class="page-sub">Leia junto com sua família, célula ou ministério: cada um no seu ritmo, todos no mesmo caminho.</p>
-      <div class="group-actions"><a class="btn primary" href="#/comunidades/nova">Criar grupo</a><button class="btn secondary" id="joinBtn">Entrar com código</button></div>
-      ${list.length ? `<div class="group-list" style="margin-top:18px">${list.map(c => `<a class="group" href="#/comunidade/${c.id}">${mark(c.id, c.name)}
-        <span class="grow"><h3>${esc(c.name)}</h3><span class="muted small">${c.member_count} ${c.member_count === 1 ? 'pessoa' : 'pessoas'}${c.plan_kind ? `, lendo ${esc(planDef(c.plan_kind).title)}` : ''}${c.role === 'owner' ? '. Você criou.' : '.'}</span></span></a>`).join('')}</div>` : ''}
-      ${list.length ? `<h2 class="sec">Conversas recentes</h2><div id="feed">${posts.length ? posts.map(p => postHTML(p, { showCommunity: true })).join('') : '<p class="muted">Ninguém publicou ainda. Que tal começar?</p>'}</div>` : `
-        <div class="empty"><p class="lede">“Onde dois ou três estão reunidos em meu nome, ali estou eu no meio deles.”</p><p class="muted small">Mateus 18:20</p></div>`}`;
+      <p class="page-sub">Cada um no seu ritmo, todos no mesmo caminho.</p>
+      ${list.length ? `<div class="grupos">${list.map(c => {
+        const i = c.plan_kind ? planInfo({ kind: c.plan_kind, days: c.plan_days, start: c.plan_start, done: {} }) : null;
+        return `<a class="grupo-cartao" href="#/comunidade/${c.id}" style="--g:${markColor(c.id)}">${trilha(i ? (i.notStarted ? 0 : ((i.todayIdx + 1) / i.days.length) * 100) : 0)}
+          <h2>${esc(c.name)}</h2>
+          <p>${i ? (i.notStarted ? `Começa ${fmtLong(i.start)}` : `Hoje: ${esc(labelFor(S.books, i.days[i.todayIdx], true))}`) : esc(c.description || 'Grupo de conversa')}</p>
+          <span class="gc-pe">${rostos(c.faces || [], 28, 5)}<span>${pessoas(c.member_count)}${c.last_post ? `, última conversa ${timeAgo(c.last_post)}` : ''}</span></span></a>`;
+      }).join('')}</div>` : `
+        <div class="empty"><p class="lede">“Onde dois ou três estão reunidos em meu nome, ali estou eu no meio deles.”</p><p class="muted small">Mateus 18:20</p></div>`}
+      <div class="group-actions"><a class="btn ${list.length ? 'secondary' : 'primary'}" href="#/comunidades/nova">Criar grupo</a><button class="btn secondary" id="joinBtn">Tenho um código</button></div>
+      ${list.length ? `<h2 class="sec">Conversas recentes</h2><div id="feed"></div>` : ''}`;
     document.getElementById('joinBtn').onclick = joinSheet;
     const feed = document.getElementById('feed');
-    if (feed) bindPosts(feed, () => posts, v => (posts = v), draw);
+    if (feed) {
+      const pinta = () => { feed.innerHTML = posts.length ? listaHTML(posts, { showCommunity: list.length > 1 }) : '<p class="muted">Ninguém publicou ainda. Entre num grupo e comece a conversa.</p>'; };
+      bindPosts(feed, () => posts, v => (posts = v), pinta); pinta();
+    }
   };
   draw();
+}
+// a linha do caminho: marca de cada grupo, preenchida até o dia de hoje do plano
+function trilha(pct) {
+  const d = 'M-10 96 C 40 96 48 40 100 44 S 160 98 212 84 S 262 22 318 30 S 372 72 410 58';
+  return `<svg class="trilha" viewBox="0 0 400 110" preserveAspectRatio="none" aria-hidden="true"><path d="${d}" pathLength="100"/><path class="feito" d="${d}" pathLength="100" style="stroke-dasharray:${Math.max(0, pct).toFixed(1)} 200"/></svg>`;
 }
 export function joinSheet() {
   const d = sheet(`<p class="sheet-title">Entrar num grupo</p><p class="muted small">Digite o código de 6 letras que você recebeu.</p>
@@ -185,129 +94,207 @@ export function viewNewCommunity() {
 }
 
 /* ---------- página do grupo ---------- */
-let comTab = 'mural';
+const FILTROS = [['', 'Tudo'], ['oracao', 'Oração'], ['versiculo', 'Versículos'], ['leitura', 'Leitura'], ['aviso', 'Avisos']];
 export async function viewCommunity(id) {
-  comTab = sessionStorage.getItem('comTab:' + id) || 'mural';
-  sessionStorage.removeItem('comTab:' + id);
-  setHeader('Grupo', '#/grupos'); setTab('groups');
+  const st = { aba: sessionStorage.getItem('comTab:' + id) || 'mural', filtro: '', dia: 0, fala: null, docs: null };
+  setHeader('Grupos', '#/grupos'); setTab('groups');
   $view.innerHTML = '<div class="loading">Carregando…</div>';
+  const aqui = () => location.hash === `#/comunidade/${id}`;
   const myPlan = S.me.plans.find(p => p.communityId === id);
-  const todayIdx = myPlan ? dayDiff(fromISO(myPlan.start), todayDate()) : -1;
   let c, posts;
-  try { [c, posts] = await Promise.all([api('GET', `/communities/${id}?today=${todayIdx}`), api('GET', `/communities/${id}/posts`)]); }
+  const carregaGrupo = async () => {
+    const s = myPlan?.start; // o começo do plano do grupo decide qual é o dia de hoje
+    return api('GET', `/communities/${id}?today=${s ? dayDiff(fromISO(s), todayDate()) : -1}`);
+  };
+  try { [c, posts] = await Promise.all([carregaGrupo(), api('GET', `/communities/${id}/posts`)]); }
   catch (e) { $view.innerHTML = `<p class="loading">${esc(e.message)}</p>`; return; }
-  if (location.hash !== `#/comunidade/${id}`) return;
-  setHeader(c.name, '#/grupos');
-  const owner = c.role === 'owner';
-  const inviteLink = `${appUrl()}#/convite/${c.inviteCode}`;
-  let docs = null;
-  api('GET', `/communities/${id}/docs`).then(r => { docs = r; if (location.hash === `#/comunidade/${id}`) { const box = document.getElementById('groupNotes'); if (box) box.innerHTML = notesListHTML(docs, { showGroup: false, empty: '<p class="muted">Nenhuma nota ainda.</p>' }); } }).catch(() => {});
-  const draw = () => {
-    let planBlock = '';
-    if (c.plan) {
-      const p = myPlan || { kind: c.plan.kind, days: c.plan.days, start: c.plan.start, done: {} };
-      const info = planInfo(p);
-      const i = info.todayIdx;
-      const readToday = c.members.filter(m => m.done_today).length;
-      // a trilha vai do dia 1 até o dia de hoje (ou até quem estiver mais adiantado)
-      const walkers = c.members.filter(m => m.plan_id).map(m => ({ m, d: m.done_count }));
-      const scale = Math.max(1, i + 1, ...walkers.map(w => w.d));
-      walkers.sort((a, b) => a.d - b.d);
-      planBlock = `<section class="reading" style="margin-top:0">
-        <p class="label">${esc(planDef(c.plan.kind).title)}${planDef(c.plan.kind).study ? '' : `, ${durationLabel(c.plan.days)}`}</p>
-        <ul class="passages">${info.notStarted ? `<li>Começa ${fmtLong(info.start)}</li>` : labelFor(S.books, info.days[i], true).split('; ').map(x => `<li>${esc(x)}</li>`).join('')}</ul>
-        <p class="meta">Dia ${i + 1}. ${readToday} de ${c.members.length} já ${readToday === 1 ? 'leu' : 'leram'} hoje.</p>
-        ${myPlan ? `<a class="btn ${myPlan.done[i] ? 'secondary' : 'primary'}" href="#/plano/${myPlan.id}/dia/${i}">${myPlan.done[i] ? 'Você já leu hoje. Reler' : 'Ler o dia ' + (i + 1)}</a>` : '<p class="muted small">Você excluiu seu plano deste grupo.</p>'}
-      </section>
-      <h2 class="sec">Onde cada um está</h2>
-      <div class="trail" aria-label="Progresso de cada membro no plano">${walkers.map((w, k) => {
-        const same = walkers.slice(0, k).filter(x => Math.abs(x.d - w.d) / scale < 0.04).length; // quem está no mesmo ponto fica lado a lado
-        return `<span class="walker" style="left:calc(${4 + (w.d / scale) * 88}% + ${same * 24}px)" title="${esc(w.m.name)}: ${w.m.done_count} ${w.m.done_count === 1 ? 'dia' : 'dias'}">${avatar(w.m.name, w.m.picture, 30)}</span>`;
-      }).join('')}</div>
-      <div class="trail-ends"><span>Dia 1</span><span>${scale === i + 1 ? `Hoje, dia ${scale}` : `Dia ${scale}`}</span></div>`;
-    }
-    const members = c.members.map(m => `<li class="member">${avatar(m.name, m.picture, 38)}
-      <div class="grow"><b>${esc(m.name)}</b>${m.role === 'owner' ? ' <span class="badge">criou o grupo</span>' : ''}
-      ${c.plan && m.plan_id ? `<br><span class="muted small">${m.done_count} ${m.done_count === 1 ? 'dia lido' : 'dias lidos'}${m.done_today ? ', leu hoje' : ''}</span>` : ''}</div>
-      ${m.id !== S.me.user.id ? `<button class="pill-btn" data-enc="${m.id}">Chamar para ler</button>` : ''}
-      ${owner && m.id !== S.me.user.id ? `<button class="icon-btn small" data-remove="${m.id}" aria-label="Remover ${esc(m.name)} do grupo">${ICON.close}</button>` : ''}</li>`).join('');
-    $view.innerHTML = `
-      <header class="me-head" style="margin-top:8px">${mark(c.id, c.name, 56)}<div class="grow"><h1 style="font-size:26px">${esc(c.name)}</h1>${c.description ? `<p class="muted">${esc(c.description)}</p>` : ''}</div></header>
-      <div class="tabs" role="tablist">
-        <button role="tab" aria-selected="${comTab === 'mural'}" data-tab="mural">Mural</button>
-        <button role="tab" aria-selected="${comTab === 'caminho'}" data-tab="caminho">${c.plan ? 'Leitura' : 'Pessoas'}</button>
-        <button role="tab" aria-selected="${comTab === 'notas'}" data-tab="notas">Notas</button>
-        <button role="tab" aria-selected="${comTab === 'convite'}" data-tab="convite">Convidar</button>
-      </div>
-      <div ${comTab === 'mural' ? '' : 'hidden'}>
-        <form class="composer" id="composer"><textarea id="postText" rows="2" maxlength="3000" placeholder="O que Deus falou com você hoje?" aria-label="Escrever no mural"></textarea>
-          <div class="row"><span class="muted small grow">Para enviar um versículo, toque nele durante a leitura.</span><button class="btn primary sm">Publicar</button></div></form>
-        <div id="posts">${posts.length ? posts.map(p => postHTML(p, { isOwner: owner })).join('') : '<p class="muted" style="padding:20px 0">Ninguém publicou ainda. Comece a conversa.</p>'}</div>
-        ${posts.length && posts.length % 20 === 0 ? '<button class="btn secondary" id="more">Ver publicações mais antigas</button>' : ''}
-      </div>
-      <div ${comTab === 'caminho' ? '' : 'hidden'}>${planBlock}
-        <h2 class="sec">${c.members.length} ${c.members.length === 1 ? 'pessoa' : 'pessoas'}</h2><ul class="members">${members}</ul></div>
-      <div ${comTab === 'notas' ? '' : 'hidden'}>
-        <p class="muted small" style="margin:0 0 12px">Notas que todo o grupo vê e pode editar: estudos, esboços, pedidos de oração. Para colocar um versículo, toque nele na leitura e escolha <b>Nota</b>.</p>
-        <button class="btn primary" id="newGroupNote">Nova nota do grupo</button>
-        <div id="groupNotes" style="margin-top:14px">${docs ? notesListHTML(docs, { showGroup: false, empty: '<p class="muted">Nenhuma nota ainda.</p>' }) : '<p class="muted small">Carregando…</p>'}</div>
-      </div>
-      <div ${comTab === 'convite' ? '' : 'hidden'}>
-        <div class="invite-box"><p class="muted" style="margin:0">Código do grupo</p><p class="invite-code">${esc(c.inviteCode)}</p>
-          <p class="muted small">Quem tiver o código ou o link entra no grupo.</p>
-          <button class="btn primary" id="shareInvite">Enviar convite</button>
-          ${owner ? '<button class="link-btn" id="newCode" style="margin-top:12px">Trocar o código</button>' : ''}</div>
-        ${owner ? `<h2 class="sec">Administrar</h2><button class="btn secondary" id="editCom">Editar nome e descrição</button>
-          <button class="btn secondary danger" id="delCom" style="margin-top:10px">Excluir grupo</button>`
-        : '<button class="btn secondary danger" id="leaveCom" style="margin-top:18px">Sair do grupo</button>'}
-      </div>`;
-    $view.querySelectorAll('[data-tab]').forEach(b => (b.onclick = () => { comTab = b.dataset.tab; draw(); }));
-    document.getElementById('newGroupNote').onclick = () => newNote(id);
-    document.getElementById('composer').onsubmit = async e => {
-      e.preventDefault();
-      const text = document.getElementById('postText').value.trim();
-      if (!text) return;
-      try { await api('POST', `/communities/${id}/posts`, { text }); posts = await api('GET', `/communities/${id}/posts`); draw(); toast('Publicado'); } catch (err) { fail(err); }
-    };
-    const more = document.getElementById('more');
-    if (more) more.onclick = async () => {
-      try { const older = await api('GET', `/communities/${id}/posts?before=${posts[posts.length - 1].created_at}`); posts = posts.concat(older); draw(); } catch (err) { fail(err); }
-    };
-    bindPosts(document.getElementById('posts'), () => posts, v => (posts = v), draw);
-    $view.querySelectorAll('[data-enc]').forEach(b => (b.onclick = () => encourageSheet(id, c.members.find(m => m.id === b.dataset.enc))));
-    $view.querySelectorAll('[data-remove]').forEach(b => (b.onclick = async () => {
-      const m = c.members.find(x => x.id === b.dataset.remove);
-      if (!await ask(`Remover ${m.name} do grupo?`, 'Remover', true)) return;
-      try { await api('DELETE', `/communities/${id}/members/${m.id}`); c.members = c.members.filter(x => x.id !== m.id); draw(); } catch (err) { fail(err); }
-    }));
-    document.getElementById('shareInvite').onclick = () => shareOrCopy(`Vem ler a Bíblia com a gente no grupo “${c.name}”. Código: ${c.inviteCode}`, inviteLink);
-    const nc = document.getElementById('newCode');
-    if (nc) nc.onclick = async () => {
-      if (!await ask('Trocar o código? O código e o link antigos param de funcionar.', 'Trocar o código')) return;
-      try { c.inviteCode = (await api('POST', `/communities/${id}/code`)).inviteCode; draw(); toast('Código trocado'); } catch (err) { fail(err); }
-    };
-    const ed = document.getElementById('editCom');
-    if (ed) ed.onclick = () => {
-      const d = sheet(`<p class="sheet-title">Editar grupo</p>
-        <input id="en" maxlength="60" value="${esc(c.name)}" class="full" aria-label="Nome"><textarea id="ed" rows="3" maxlength="300" placeholder="Para quem é">${esc(c.description)}</textarea>
-        <div class="row"><button class="btn secondary" data-close>Cancelar</button><button class="btn primary" id="sv">Salvar</button></div>`);
-      d.querySelector('#sv').onclick = async () => {
-        const name = d.querySelector('#en').value.trim(), description = d.querySelector('#ed').value.trim();
-        try { await api('PATCH', `/communities/${id}`, { name, description }); c.name = name; c.description = description; setHeader(name, '#/grupos'); d.close(); draw(); toast('Salvo'); } catch (err) { fail(err); }
-      };
-    };
-    const dc = document.getElementById('delCom');
-    if (dc) dc.onclick = async () => {
-      if (!await ask(`Excluir “${c.name}”? O mural e a lista de pessoas somem. O plano de cada um continua como plano pessoal.`, 'Excluir grupo', true)) return;
-      try { await api('DELETE', `/communities/${id}`); await reloadMe(); toast('Grupo excluído'); location.hash = '#/grupos'; } catch (err) { fail(err); }
-    };
-    const lc = document.getElementById('leaveCom');
-    if (lc) lc.onclick = async () => {
-      if (!await ask(`Sair de “${c.name}”? Seu plano continua como plano pessoal.`, 'Sair do grupo', true)) return;
-      try { await api('POST', `/communities/${id}/leave`); await reloadMe(); toast('Você saiu do grupo'); location.hash = '#/grupos'; } catch (err) { fail(err); }
+  if (!aqui()) return;
+  document.title = `${c.name} · Bíblia`;
+  const dono = c.role === 'owner', eu = S.me.user.id;
+  const plano = c.plan ? (myPlan || { kind: c.plan.kind, days: c.plan.days, start: c.plan.start, done: {} }) : null;
+  const info = plano && planInfo(plano), hoje = info ? info.todayIdx : 0;
+  st.dia = hoje;
+  const lider = c.members.find(m => m.role === 'owner');
+
+  /* ----- partes ----- */
+  const leram = () => c.members.filter(m => (m.week || []).includes(hoje));
+  const hojeHTML = () => {
+    if (!plano) return '';
+    if (info.notStarted) return `<section class="hoje-grupo"><p class="hg-dia">A leitura começa ${fmtLong(info.start)}</p><h2>${esc(labelFor(S.books, info.days[0], true))}</h2></section>`;
+    const L = leram(), feito = !!myPlan?.done[hoje];
+    return `<section class="hoje-grupo"><p class="hg-dia">Leitura de hoje, dia ${hoje + 1}</p>
+      <h2>${esc(labelFor(S.books, info.days[hoje], true))}</h2>
+      <div class="hg-pe"><button class="hg-quem" data-pessoas>${L.length ? rostos(L, 28, 4) : ''}<span>${L.length ? `${L.length} de ${c.members.length} já ${L.length === 1 ? 'leu' : 'leram'}` : 'Ninguém leu ainda. Comece você'}</span></button>
+      ${myPlan ? `<a class="btn sm ${feito ? 'secondary' : 'primary'}" href="#/plano/${myPlan.id}/dia/${hoje}">${feito ? 'Reler' : `Ler, ${minutes(wordsOf(info.days[hoje]))} min`}</a>` : ''}</div></section>`;
+  };
+  const muralHTML = () => `
+    ${hojeHTML()}
+    ${c.pinned ? `<button class="fixado" data-fixado="${c.pinned.id}">${GI.pino}<span><b>${esc(firstName(c.pinned.author_name))}</b> ${esc(c.pinned.text || c.pinned.verse_text)}</span></button>` : ''}
+    <div class="escreve"><button class="escreve-campo" data-novo="palavra">${avatar(S.me.user.name, S.me.user.picture, 36)}<span>${temRascunho(id) ? 'Continuar o que você estava escrevendo' : TIPOS.palavra.pede}</span></button>
+      <div class="escreve-tipos"><button data-novo="versiculo">${GI.verso}Versículo</button><button data-novo="oracao">${GI.maos}Pedir oração</button>${dono ? `<button data-novo="aviso">${GI.aviso}Aviso</button>` : ''}</div></div>
+    <div class="filtros" role="group" aria-label="Mostrar">${FILTROS.filter(([k]) => k !== 'leitura' || plano).map(([k, n]) => `<button aria-pressed="${st.filtro === k}" data-filtro="${k}">${n}${k === 'oracao' && c.openPrayers ? ` <b>${c.openPrayers}</b>` : ''}</button>`).join('')}</div>
+    ${st.filtro === 'oracao' && c.openPrayers ? `<button class="chama-oracao" data-orar>${GI.maos}<span><b>Orar agora</b><br>Um pedido de cada vez, sem pressa</span>${ICON.chevron}</button>` : ''}
+    <div id="posts"></div><button class="btn secondary" id="more" hidden>Ver publicações mais antigas</button>`;
+  const VAZIO = {
+    '': ['O mural está em branco', 'Uma frase já começa a conversa: o que Deus falou com você na leitura de hoje?', 'palavra', 'Escrever a primeira'],
+    oracao: ['Nenhum pedido por aqui', 'Quando alguém pede oração, o grupo marca “Vou orar” e quem pediu fica sabendo.', 'oracao', 'Pedir oração'],
+    versiculo: ['Nenhum versículo ainda', 'Escolha um texto que marcou você, ou toque nele durante a leitura.', 'versiculo', 'Escolher um versículo'],
+    leitura: ['Ninguém comentou as leituras', 'Ao terminar a leitura do dia, conte ao grupo o que ficou.', null, ''],
+    aviso: ['Nenhum aviso', 'Os avisos de quem criou o grupo ficam aqui.', null, ''],
+  };
+  const pintaPosts = () => {
+    const box = document.getElementById('posts'); if (!box) return;
+    const v = VAZIO[st.filtro];
+    box.innerHTML = posts.length ? listaHTML(posts, { isOwner: dono }) : `<div class="vazio"><h2>${v[0]}</h2><p>${v[1]}</p>${v[2] ? `<button class="btn secondary" data-novo="${v[2]}">${v[3]}</button>` : ''}</div>`;
+    document.getElementById('more').hidden = !(posts.length && posts.length % 20 === 0);
+  };
+  const buscaPosts = async (antes = '') => api('GET', `/communities/${id}/posts?${st.filtro ? `type=${st.filtro}&` : ''}${antes ? `before=${antes}` : ''}`);
+  const recarrega = async () => {
+    try { const [g, p] = await Promise.all([carregaGrupo(), buscaPosts()]); c = g; posts = p; if (aqui()) draw(); } catch (err) { fail(err); }
+  };
+
+  const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+  const semanaHTML = () => {
+    const idx = Array.from({ length: 7 }, (_, k) => hoje - 6 + k);
+    const data = i => addDays(info.start, i);
+    return `<h2 class="sec">A semana do grupo</h2><div class="semana" role="table" aria-label="Quem leu em cada dia">
+      <div class="sem-l sem-cab" role="row"><span role="columnheader"></span>${idx.map(i => `<span role="columnheader" class="${i === hoje ? 'hj' : ''}">${i < 0 ? '' : `${DIAS[data(i).getDay()]}<b>${data(i).getDate()}</b>`}</span>`).join('')}</div>
+      ${c.members.filter(m => m.plan_id).map(m => `<div class="sem-l" role="row"><button role="rowheader" data-pessoa="${m.id}">${avatar(m.name, m.picture, 28)}<span>${m.id === eu ? 'Você' : esc(firstName(m.name))}</span></button>${idx.map(i => {
+        const leu = (m.week || []).includes(i);
+        return `<span role="cell" class="${i === hoje ? 'hj' : ''}">${i < 0 ? '' : `<i class="${leu ? 'leu' : ''}" aria-label="${leu ? 'leu' : 'sem marcação'}">${leu ? ICON.check : ''}</i>`}</span>`;
+      }).join('')}</div>`).join('')}</div>
+      <p class="muted small sem-nota">Em ordem alfabética. Toque num nome para chamar a pessoa para ler.</p>`;
+  };
+  const falaHTML = () => {
+    const i = st.dia, feita = !!myPlan?.done[i];
+    return `<div class="conversa"><div class="conv-cab"><button class="icon-btn" data-dia="-1" ${i <= 0 ? 'disabled' : ''} aria-label="Dia anterior">${ICON.chevron}</button>
+        <div class="grow"><h2>Conversa do dia ${i + 1}</h2><p class="muted small">${esc(labelFor(S.books, info.days[i], true))}</p></div>
+        <button class="icon-btn" data-dia="1" ${i >= hoje ? 'disabled' : ''} aria-label="Dia seguinte">${ICON.chevron}</button></div>
+      <p class="pergunta">${esc(perguntaDoDia(c.plan.kind, i))}</p>
+      <button class="escreve-campo" data-fala>${avatar(S.me.user.name, S.me.user.picture, 34)}<span>${feita || !myPlan ? 'Responda ao grupo. Uma frase basta' : 'Uma frase basta'}</span></button>
+      <div id="falas">${st.fala ? '' : '<p class="muted small">Carregando…</p>'}</div></div>`;
+  };
+  const pintaFalas = () => { const b = document.getElementById('falas'); if (b && st.fala) b.innerHTML = st.fala.length ? st.fala.map(p => listaHTML([p], { isOwner: dono })).join('').replace(/<h3 class="dia-mural">.*?<\/h3>/g, '') : '<p class="muted small conv-vazia">Ninguém respondeu ainda. Quem começa anima os outros.</p>'; };
+  const buscaFalas = async () => {
+    const dia = st.dia; st.fala = null;
+    try { const r = await api('GET', `/communities/${id}/posts?day=${dia}`); if (dia === st.dia && aqui()) { st.fala = r.reverse(); pintaFalas(); } } catch { const b = document.getElementById('falas'); if (b) b.innerHTML = '<p class="muted small">A conversa não carregou. Verifique a conexão.</p>'; }
+  };
+  const leituraHTML = () => {
+    if (!plano) return `<div class="vazio"><h2>Este grupo é só de conversa</h2><p>Ele foi criado sem um plano de leitura. Para ler juntos, crie um grupo novo com plano.</p><a class="btn secondary" href="#/comunidades/nova">Criar grupo com plano</a></div><h2 class="sec">${pessoas(c.members.length)}</h2>${membrosHTML()}`;
+    if (info.notStarted) return `${hojeHTML()}<h2 class="sec">${pessoas(c.members.length)}</h2>${membrosHTML()}`;
+    const partes = labelFor(S.books, info.days[hoje], true).split('; '), feito = !!myPlan?.done[hoje];
+    const atras = myPlan && info.next >= 0 && info.next < hoje ? info.late : 0;
+    return `<section class="dia-grupo"><div class="dg-num"><b>${hoje + 1}</b><span>de ${info.days.length}</span></div>
+        <div class="grow"><p class="muted small">${fmtLong(addDays(info.start, hoje))}</p><ul>${partes.map(x => `<li>${esc(x)}</li>`).join('')}</ul><p class="muted small">${minutes(wordsOf(info.days[hoje]))} minutos de leitura</p></div>
+        ${myPlan ? `<a class="btn ${feito ? 'secondary' : 'primary'}" href="#/plano/${myPlan.id}/dia/${hoje}">${feito ? 'Você já leu. Reler' : `Ler o dia ${hoje + 1}`}</a>` : '<p class="muted small">Você excluiu seu plano deste grupo.</p>'}
+        ${atras ? `<p class="so-voce">Só você vê isto: ${atras === 1 ? 'ficou 1 dia para trás' : `ficaram ${atras} dias para trás`}. Leia o de hoje com o grupo ou <a href="#/plano/${myPlan.id}/dia/${info.next}">retome do dia ${info.next + 1}</a>.</p>` : ''}</section>
+      ${falaHTML()}${semanaHTML()}
+      ${hoje < info.days.length - 1 ? `<h2 class="sec">O que vem pela frente${myPlan ? `<a href="#/plano/${myPlan.id}">Ver o plano</a>` : ''}</h2><ol class="proximos">${info.days.slice(hoje + 1, hoje + 4).map((d, k) => `<li><span>${k === 0 ? 'Amanhã' : DIAS[addDays(info.start, hoje + 1 + k).getDay()] + ', ' + addDays(info.start, hoje + 1 + k).getDate()}</span><b>${esc(labelFor(S.books, d, true))}</b></li>`).join('')}</ol>` : ''}`;
+  };
+  const membrosHTML = () => `<ul class="members">${c.members.map(m => `<li class="member">${avatar(m.name, m.picture, 40)}
+      <div class="grow"><b>${esc(m.name)}</b>${m.id === eu ? ' <span class="muted small">você</span>' : ''}<br><span class="muted small">${m.role === 'owner' ? 'Criou o grupo' : `No grupo desde ${new Date(m.joined_at).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}`}${c.plan && m.plan_id && (m.week || []).includes(hoje) ? ', leu hoje' : ''}</span></div>
+      ${m.id !== eu ? `<button class="pill-btn" data-enc="${m.id}">Chamar</button>` : ''}
+      ${dono && m.id !== eu ? `<button class="icon-btn small" data-remove="${m.id}" aria-label="Remover ${esc(m.name)} do grupo">${ICON.close}</button>` : ''}</li>`).join('')}</ul>`;
+
+  /* ----- folhas ----- */
+  const pessoasSheet = () => {
+    const d = sheet(`<p class="sheet-title">${pessoas(c.members.length)}</p><div id="pess">${membrosHTML()}</div><button class="btn secondary" data-convida style="margin-top:16px">Convidar mais alguém</button>`, 'tall');
+    d.addEventListener('click', e => { if (e.target.closest('[data-convida]')) { d.close(); conviteSheet(); } else pessoaClique(e, () => { d.querySelector('#pess').innerHTML = membrosHTML(); }); });
+  };
+  const pessoaClique = async (e, refaz) => {
+    const enc = e.target.closest('[data-enc]'), rem = e.target.closest('[data-remove]');
+    if (enc) return encourageSheet(id, c.members.find(m => m.id === enc.dataset.enc));
+    if (!rem) return;
+    const m = c.members.find(x => x.id === rem.dataset.remove);
+    if (!await ask(`Remover ${m.name} do grupo?`, 'Remover', true)) return;
+    try { await api('DELETE', `/communities/${id}/members/${m.id}`); c.members = c.members.filter(x => x.id !== m.id); refaz(); draw(); } catch (err) { fail(err); }
+  };
+  const conviteSheet = () => {
+    const d = sheet(`<p class="sheet-title">Convidar para ${esc(c.name)}</p>
+      <div class="invite-box"><p class="muted" style="margin:0">Código do grupo</p><p class="invite-code">${esc(c.inviteCode)}</p><p class="muted small">Quem tiver o código ou o link entra no grupo.</p></div>
+      <button class="btn primary" data-envia style="margin-top:14px">Enviar convite</button>
+      ${dono ? '<button class="link-btn" data-troca style="margin-top:10px">Trocar o código</button>' : ''}`);
+    d.addEventListener('click', async e => {
+      if (e.target.closest('[data-envia]')) return shareOrCopy(`Vem ler a Bíblia com a gente no grupo “${c.name}”. Código: ${c.inviteCode}`, `${appUrl()}#/convite/${c.inviteCode}`);
+      if (!e.target.closest('[data-troca]') || !await ask('Trocar o código? O código e o link antigos param de funcionar.', 'Trocar o código')) return;
+      try { c.inviteCode = (await api('POST', `/communities/${id}/code`)).inviteCode; d.querySelector('.invite-code').textContent = c.inviteCode; toast('Código trocado'); } catch (err) { fail(err); }
+    });
+  };
+  const editaSheet = () => {
+    const d = sheet(`<p class="sheet-title">Editar grupo</p>
+      <input id="en" maxlength="60" value="${esc(c.name)}" class="full" aria-label="Nome"><textarea id="ed" rows="3" maxlength="300" placeholder="Para quem é">${esc(c.description)}</textarea>
+      <div class="row"><button class="btn secondary" data-close>Cancelar</button><button class="btn primary" id="sv">Salvar</button></div>`);
+    d.querySelector('#sv').onclick = async () => {
+      const name = d.querySelector('#en').value.trim(), description = d.querySelector('#ed').value.trim();
+      try { await api('PATCH', `/communities/${id}`, { name, description }); c.name = name; c.description = description; d.close(); draw(); toast('Salvo'); } catch (err) { fail(err); }
     };
   };
+  const menuSheet = () => {
+    const d = sheet(`<p class="sheet-title">${esc(c.name)}</p><div class="menu">
+      <button data-m="convida">${ICON.share}Convidar</button><button data-m="pessoas">${ICON.people}Ver as pessoas</button>
+      ${dono ? `<button data-m="edita">${ICON.pen}Editar nome e descrição</button><button data-m="exclui" class="danger">${ICON.close}Excluir grupo</button>` : `<button data-m="sai" class="danger">${ICON.close}Sair do grupo</button>`}</div>`);
+    d.addEventListener('click', async e => {
+      const m = e.target.closest('[data-m]')?.dataset.m; if (!m) return; d.close();
+      if (m === 'convida') return conviteSheet();
+      if (m === 'pessoas') return pessoasSheet();
+      if (m === 'edita') return editaSheet();
+      if (m === 'exclui') {
+        if (!await ask(`Excluir “${c.name}”? O mural, as notas e a lista de pessoas somem. O plano de cada um continua como plano pessoal.`, 'Excluir grupo', true)) return;
+        try { await api('DELETE', `/communities/${id}`); await reloadMe(); toast('Grupo excluído'); location.hash = '#/grupos'; } catch (err) { fail(err); }
+      } else {
+        if (!await ask(`Sair de “${c.name}”? Seu plano continua como plano pessoal.`, 'Sair do grupo', true)) return;
+        try { await api('POST', `/communities/${id}/leave`); await reloadMe(); toast('Você saiu do grupo'); location.hash = '#/grupos'; } catch (err) { fail(err); }
+      }
+    });
+  };
+
+  /* ----- tela ----- */
+  const draw = () => {
+    const abas = [['mural', 'Mural'], ['caminho', plano ? 'Leitura' : 'Pessoas'], ['notas', 'Notas']];
+    if (!abas.some(a => a[0] === st.aba)) st.aba = 'mural';
+    $view.innerHTML = `
+      <header class="grupo-capa" style="--g:${markColor(c.id)}">${trilha(info && !info.notStarted ? ((hoje + 1) / info.days.length) * 100 : 0)}
+        <div class="gc-topo"><h1>${esc(c.name)}</h1><button class="icon-btn" data-menu aria-label="Opções do grupo">${ICON.more}</button></div>
+        ${c.description ? `<p>${esc(c.description)}</p>` : ''}
+        <div class="gc-pe"><button class="gc-gente" data-pessoas aria-label="Ver as ${pessoas(c.members.length)}">${rostos(c.members, 30, 5)}</button><button class="gc-convida" data-convidar>Convidar</button></div>
+        ${plano ? `<p class="gc-plano">${esc(planDef(c.plan.kind).title)}${info.notStarted ? '' : `, dia ${hoje + 1} de ${info.days.length}`}</p>` : ''}</header>
+      <div class="tabs" role="tablist">${abas.map(([k, n]) => `<button role="tab" aria-selected="${st.aba === k}" data-tab="${k}">${n}${k === 'notas' && st.docs?.length ? ` <span class="conta">${st.docs.length}</span>` : ''}</button>`).join('')}</div>
+      <div id="aba">${st.aba === 'mural' ? muralHTML() : st.aba === 'caminho' ? leituraHTML() : `<div id="notas">${notasHTML(st.docs, c)}</div>`}</div>`;
+    if (st.aba === 'mural') {
+      bindPosts(document.getElementById('posts'), () => posts, v => (posts = v), pintaPosts, { isOwner: dono, onPin: recarrega });
+      pintaPosts();
+    } else if (st.aba === 'caminho' && plano && !info.notStarted) {
+      bindPosts(document.getElementById('falas'), () => st.fala || [], v => (st.fala = v), pintaFalas, { isOwner: dono, onPin: recarrega });
+      st.fala ? pintaFalas() : buscaFalas();
+    } else if (st.aba === 'notas') bindNotas(document.getElementById('notas'), id, () => st.docs, draw);
+  };
+  $view.onclick = async e => {
+    const q = s => e.target.closest(s);
+    if (q('[data-tab]')) { st.aba = q('[data-tab]').dataset.tab; sessionStorage.setItem('comTab:' + id, st.aba); return draw(); }
+    if (q('[data-menu]')) return menuSheet();
+    if (q('[data-convidar]')) return conviteSheet();
+    if (q('[data-pessoas]')) return pessoasSheet();
+    if (q('[data-novo]')) return escrever({ cid: id, tipo: q('[data-novo]').dataset.novo, dono, lider: lider?.name, depois: recarrega });
+    if (q('[data-fala]')) return escrever({ cid: id, day: st.dia, pergunta: perguntaDoDia(c.plan.kind, st.dia), depois: buscaFalas });
+    if (q('[data-orar]')) return orarAgora(id, recarrega);
+    if (q('[data-filtro]')) {
+      st.filtro = q('[data-filtro]').dataset.filtro;
+      try { posts = await buscaPosts(); } catch (err) { return fail(err); }
+      const y = scrollY; draw(); scrollTo(0, y); return;
+    }
+    if (q('[data-fixado]')) {
+      const alvo = () => document.querySelector(`[data-post="${c.pinned.id}"]`);
+      if (!alvo() && st.filtro !== 'aviso') { st.filtro = 'aviso'; try { posts = await buscaPosts(); } catch (err) { return fail(err); } draw(); }
+      const el = alvo(); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('pisca'); } else toast(c.pinned.text.slice(0, 200));
+      return;
+    }
+    if (q('[data-dia]')) { st.dia = Math.min(hoje, Math.max(0, st.dia + +q('[data-dia]').dataset.dia)); st.fala = null; const y = scrollY; draw(); scrollTo(0, y); return; }
+    if (q('[data-pessoa]')) { const m = c.members.find(x => x.id === q('[data-pessoa]').dataset.pessoa); if (m.id !== eu) encourageSheet(id, m); return; }
+    if (q('#more')) { try { posts = posts.concat(await buscaPosts(posts[posts.length - 1].created_at)); pintaPosts(); } catch (err) { fail(err); } return; }
+    if (q('[data-enc],[data-remove]') && q('#aba')) pessoaClique(e, () => {});
+  };
   draw();
+  api('GET', `/communities/${id}/docs`).then(r => { st.docs = r; if (!aqui()) return; if (st.aba === 'notas') draw(); else { const t = $view.querySelector('[data-tab=notas]'); if (t && r.length) t.innerHTML = `Notas <span class="conta">${r.length}</span>`; } }).catch(() => { st.docs = []; });
 }
 let encMsgs = null;
 async function encourageSheet(cid, m) {

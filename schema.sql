@@ -106,9 +106,25 @@ CREATE TABLE IF NOT EXISTS posts (
   verse_from    INTEGER,
   verse_to      INTEGER,
   verse_text    TEXT,
-  created_at    INTEGER NOT NULL
+  created_at    INTEGER NOT NULL,
+  type          TEXT NOT NULL DEFAULT 'palavra', -- palavra, versiculo, oracao, aviso, leitura
+  verse_list    TEXT,               -- "1,5" quando há versículos pulados
+  plan_day      INTEGER,            -- conversa da leitura: dia do plano (começa em 0)
+  private       INTEGER NOT NULL DEFAULT 0, -- pedido que só quem criou o grupo vê
+  pinned_at     INTEGER,
+  answered_at   INTEGER,            -- pedido de oração respondido
+  answer        TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_posts_community ON posts(community_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_posts_verse ON posts(verse_book, verse_chapter);
+
+-- Quem está orando por um pedido
+CREATE TABLE IF NOT EXISTS prayers (
+  post_id    TEXT NOT NULL,
+  user_id    TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (post_id, user_id)
+);
 
 CREATE TABLE IF NOT EXISTS comments (
   id          TEXT PRIMARY KEY,
@@ -167,7 +183,9 @@ CREATE TABLE IF NOT EXISTS docs (
   body          TEXT NOT NULL DEFAULT '',
   created_at    INTEGER NOT NULL,
   updated_at    INTEGER NOT NULL,
-  updated_by    TEXT NOT NULL
+  updated_by    TEXT NOT NULL,
+  kind          TEXT NOT NULL DEFAULT '', -- estudo, esboco, oracao, encontro ou vazio
+  pinned_at     INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_docs_owner ON docs(owner_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_docs_community ON docs(community_id, updated_at);

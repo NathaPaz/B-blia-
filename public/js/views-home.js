@@ -167,6 +167,8 @@ export async function viewNotifications() {
   const what = n => n.type === 'comment' ? `comentou na sua publicação em <b>${esc(n.community_name || '')}</b>: “${esc(n.text)}”`
     : n.type === 'reaction' ? `reagiu com ${esc([...(n.text || '').split(' ')][0])} à sua publicação em <b>${esc(n.community_name || '')}</b>${n.text && n.text.indexOf(' ') > 0 && n.text.slice(n.text.indexOf(' ') + 1).trim() ? `: “${esc(n.text.slice(n.text.indexOf(' ') + 1).slice(0, 80))}${n.text.length > 80 ? '…' : ''}”` : ''}`
     : n.type === 'encourage' ? `chamou você para ler: <b>${esc(n.text)}</b>`
+    : n.type === 'pray' ? `está orando pelo seu pedido em <b>${esc(n.community_name || '')}</b>`
+    : n.type === 'answered' ? `contou que um pedido pelo qual você orou foi respondido, em <b>${esc(n.community_name || '')}</b>`
     : n.type === 'post' ? `publicou em <b>${esc(n.community_name || '')}</b>: “${esc(n.text || '')}”`
     : n.type === 'gcomment' ? `comentou no mural de <b>${esc(n.community_name || '')}</b>: “${esc(n.text || '')}”`
     : n.type === 'doc' ? `${(n.text || '').startsWith('criou|') ? 'criou' : 'editou'} a nota <b>${esc((n.text || '').replace(/^(criou|editou)\|/, ''))}</b> em ${esc(n.community_name || '')}`

@@ -62,8 +62,8 @@ export function notesListHTML(list, { showGroup = true, empty = '' } = {}) {
     ${showGroup && n.communityId ? `<span class="note-group"><i style="background:${markColor(n.communityId)}"></i>${esc(n.communityName || 'Grupo')}${n.updatedBy ? `, editada por ${esc(n.updatedBy.split(' ')[0])}` : ''}</span>` : ''}
   </a></li>`).join('')}</ul>`;
 }
-export async function newNote(communityId = null, body = '') {
-  try { const r = await api('POST', '/docs', { communityId, body }); location.hash = `#/nota/${r.id}`; }
+export async function newNote(communityId = null, body = '', kind = '') {
+  try { const r = await api('POST', '/docs', { communityId, body, kind }); location.hash = `#/nota/${r.id}`; }
   catch (e) { fail(e); }
 }
 let query = '';

@@ -7,6 +7,7 @@ import {
   toISO, fromISO, addDays, todayDate, fmtShort, fmtLong,
 } from './core.js';
 import { renderChapters, bindReader, fontButton } from './reader.js';
+import { cercaTexto, fimHTML, ligaFim } from './leitura/leitura.js';
 import { mapButton, ligaMapas } from './mapa/mapa.js';
 import { ribbonHTML, planCover, chaptersRead } from './path.js';
 import { isStudy, studyCards, studyIntro, studyPlanTop, studyDays, studyBefore, studyAfter, bindStudyPlan, bindStudyDay } from './estudos/estudo.js';
@@ -157,7 +158,7 @@ export async function viewDay(id, i) {
   i = Math.min(Math.max(0, i), info.days.length - 1);
   setHeader(`Dia ${i + 1} de ${info.days.length}`, `#/plano/${id}`); setTab('read');
   prefs.activeId = plan.id; savePrefs(); syncPush();
-  $view.innerHTML = `<div class="reader-top"><span class="muted small grow">${esc(planName(plan))}, ${fmtLong(addDays(info.start, i))}</span>${mapButton(capitulosDe(info.days[i]))}${fontButton()}</div>
+  $view.innerHTML = `<div class="reader-top"><span class="muted small grow" id="ondeLi">${esc(planName(plan))}, ${fmtLong(addDays(info.start, i))}</span>${mapButton(capitulosDe(info.days[i]))}${fontButton()}</div>
     ${isStudy(plan.kind) ? studyBefore(plan, i) : ''}
     <article class="reader"><div class="loading">Carregando…</div></article>`;
   bindReader($view);
@@ -167,21 +168,30 @@ export async function viewDay(id, i) {
   if (location.hash !== `#/plano/${id}/dia/${i}`) return;
   const done = !!plan.done[i];
   $view.querySelector('.reader').innerHTML = html;
+  const caps = capitulosDe(info.days[i]);
   ligaMapas($view.querySelector('.reader'), true);
+  cercaTexto($view.querySelector('.reader'), caps, { plano: true });
   if (isStudy(plan.kind)) { $view.insertAdjacentHTML('beforeend', studyAfter(plan, i)); bindStudyDay(plan, i, $view); }
   $view.insertAdjacentHTML('beforeend', `
+    ${fimHTML(plan, i, done)}
     <div class="reader-end">
-      <button class="btn ${done ? 'done' : 'primary'}" id="markDone">${done ? 'Dia lido ✓' : 'Marcar o dia como lido'}</button>
+      <button class="btn ${done ? 'done' : 'primary'}" id="markDone">${done ? 'Dia lido ✓' : `Concluir o dia ${i + 1}`}</button>
+      ${done && plan.communityId ? `<a class="btn secondary" href="#/comunidade/${plan.communityId}" id="verConversa">Ver a conversa do grupo</a>` : ''}
       <div class="row">
         ${i > 0 ? `<a class="btn secondary" href="#/plano/${id}/dia/${i - 1}">‹ Dia ${i}</a>` : ''}
         ${i < info.days.length - 1 ? `<a class="btn secondary" href="#/plano/${id}/dia/${i + 1}">Dia ${i + 2} ›</a>` : ''}
       </div>
     </div>`);
-  document.getElementById('markDone').onclick = async () => {
+  const envia = ligaFim($view, plan, i, caps[0]);
+  const praConversa = () => sessionStorage.setItem('comTab:' + plan.communityId, 'caminho');
+  const vc = document.getElementById('verConversa'); if (vc) vc.onclick = praConversa;
+  document.getElementById('markDone').onclick = async e => {
     const now = !plan.done[i];
+    if (now) { e.target.disabled = true; if (!await envia()) { e.target.disabled = false; return; } }
     const p = toggleDay(plan, i, now);
     if (now) {
       if (Object.keys(plan.done).length < info.days.length) toast('Dia marcado como lido');
+      if (plan.communityId) praConversa();
       location.hash = plan.communityId ? `#/comunidade/${plan.communityId}` : '#/';
     } else S.render(true);
     await p;

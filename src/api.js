@@ -151,6 +151,7 @@ async function deleteCommunity(env, id) {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM comments WHERE post_id IN (SELECT id FROM posts WHERE community_id = ?)').bind(id),
     env.DB.prepare('DELETE FROM reactions WHERE post_id IN (SELECT id FROM posts WHERE community_id = ?)').bind(id),
+    env.DB.prepare('DELETE FROM prayers WHERE post_id IN (SELECT id FROM posts WHERE community_id = ?)').bind(id),
     env.DB.prepare('DELETE FROM posts WHERE community_id = ?').bind(id),
     env.DB.prepare('DELETE FROM members WHERE community_id = ?').bind(id),
     env.DB.prepare('DELETE FROM notifications WHERE community_id = ?').bind(id),
@@ -239,6 +240,7 @@ route('DELETE', '/me', async ({ env, user }) => {
     env.DB.prepare('DELETE FROM comments WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM comments WHERE post_id IN (SELECT id FROM posts WHERE user_id = ?)').bind(u),
     env.DB.prepare('DELETE FROM reactions WHERE user_id = ? OR post_id IN (SELECT id FROM posts WHERE user_id = ?)').bind(u, u),
+    env.DB.prepare('DELETE FROM prayers WHERE user_id = ? OR post_id IN (SELECT id FROM posts WHERE user_id = ?)').bind(u, u),
     env.DB.prepare('DELETE FROM posts WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM members WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM plan_days WHERE plan_id IN (SELECT id FROM plans WHERE user_id = ?)').bind(u),
@@ -379,6 +381,9 @@ route('GET', '/communities', async ({ env, user }) => {
       (SELECT MAX(created_at) FROM posts WHERE community_id = c.id) AS last_post
     FROM members m JOIN communities c ON c.id = m.community_id
     WHERE m.user_id = ? ORDER BY COALESCE(last_post, c.created_at) DESC`).bind(user.id).all()).results;
+  const people = rows.length ? (await env.DB.prepare(`SELECT m.community_id, u.name, u.picture FROM members m JOIN users u ON u.id = m.user_id
+    WHERE m.community_id IN (${rows.map(() => '?').join(',')}) ORDER BY u.name COLLATE NOCASE`).bind(...rows.map(r => r.id)).all()).results : [];
+  for (const r of rows) r.faces = people.filter(p => p.community_id === r.id).slice(0, 6).map(({ name, picture }) => ({ name, picture }));
   return json(rows);
 });
 route('POST', '/communities', async ({ env, user, body }) => {
@@ -422,8 +427,17 @@ route('GET', '/communities/:id', async ({ env, user, params, url }) => {
       (SELECT COUNT(*) FROM plan_days d WHERE d.plan_id = p.id AND d.day = ?) AS done_today
     FROM members m JOIN users u ON u.id = m.user_id
     LEFT JOIN plans p ON p.user_id = m.user_id AND p.community_id = m.community_id
-    WHERE m.community_id = ? ORDER BY done_count DESC, u.name`).bind(Number.isInteger(today) ? today : -1, c.id).all()).results;
+    WHERE m.community_id = ? ORDER BY u.name COLLATE NOCASE`).bind(Number.isInteger(today) ? today : -1, c.id).all()).results; // ordem alfabética: não é ranking
+  const leader = me.role === 'owner' ? 1 : 0;
+  const [week, pinned, open] = await Promise.all([
+    // os últimos 7 dias do plano, de cada pessoa
+    env.DB.prepare('SELECT p.user_id, d.day FROM plan_days d JOIN plans p ON p.id = d.plan_id WHERE p.community_id = ? AND d.day BETWEEN ? AND ?').bind(c.id, today - 6, today).all(),
+    env.DB.prepare('SELECT p.id, p.text, p.verse_text, p.created_at, u.name AS author_name FROM posts p JOIN users u ON u.id = p.user_id WHERE p.community_id = ? AND p.pinned_at IS NOT NULL AND p.private = 0 ORDER BY p.pinned_at DESC LIMIT 1').bind(c.id).first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM posts WHERE community_id = ? AND type = 'oracao' AND answered_at IS NULL AND (private = 0 OR user_id = ? OR ? = 1)").bind(c.id, user.id, leader).first(),
+  ]);
+  for (const m of members) m.week = week.results.filter(w => w.user_id === m.id).map(w => w.day);
   return json({
+    pinned: pinned || null, openPrayers: open.n,
     id: c.id, name: c.name, description: c.description, ownerId: c.owner_id, role: me.role,
     inviteCode: c.invite_code,
     plan: c.plan_kind ? { kind: c.plan_kind, days: c.plan_days, start: c.plan_start } : null,
@@ -474,33 +488,53 @@ route('DELETE', '/communities/:id', async ({ env, user, params }) => {
 /* mural */
 // Reações: uma por pessoa em cada publicação (tocar de novo tira; escolher outra troca)
 export const REACTIONS = ['🙏', '❤️', '🙌', '🔥', '👏', '😂', '😮', '😢', '✝️', '🕊️', '📖', '💪', '🥹', '🤍', '😊', '🎉'];
-// comentários e reações das publicações, numa ida ao banco cada
+// Tipos: palavra, versículo, pedido de oração, aviso (só quem criou o grupo) e conversa da leitura do dia
+const POST_TYPES = ['palavra', 'versiculo', 'oracao', 'aviso', 'leitura'];
+// Pedido reservado: só quem escreveu e quem criou o grupo veem. A regra vale aqui no servidor, em toda consulta.
+const canSee = (p, user, role) => !p.private || p.user_id === user.id || role === 'owner';
+const verseList = (v, from, to) => {
+  if (!Array.isArray(v)) return null;
+  const l = [...new Set(v.map(x => int(x, from, to, 'versículo')))].sort((x, y) => x - y);
+  return l.length && l.length < to - from + 1 ? l.join(',') : null; // só quando há versículos pulados
+};
+// comentários, reações e quem está orando, numa ida ao banco cada
 async function withExtras(env, posts) {
   if (!posts.length) return [];
   const ids = posts.map(p => p.id), qs = ids.map(() => '?').join(',');
-  const [comments, reactions] = await Promise.all([
+  const [comments, reactions, prayers] = await Promise.all([
     env.DB.prepare(`SELECT c.*, u.name AS author_name, u.picture AS author_picture FROM comments c JOIN users u ON u.id = c.user_id
       WHERE c.post_id IN (${qs}) ORDER BY c.created_at`).bind(...ids).all(),
     env.DB.prepare(`SELECT r.post_id, r.user_id, r.emoji, u.name FROM reactions r JOIN users u ON u.id = r.user_id
       WHERE r.post_id IN (${qs}) ORDER BY r.created_at`).bind(...ids).all(),
+    env.DB.prepare(`SELECT r.post_id, r.user_id, u.name, u.picture FROM prayers r JOIN users u ON u.id = r.user_id
+      WHERE r.post_id IN (${qs}) ORDER BY r.created_at`).bind(...ids).all(),
   ]);
+  const of = (rows, id) => rows.results.filter(x => x.post_id === id);
   return posts.map(p => ({
     ...p,
-    comments: comments.results.filter(c => c.post_id === p.id),
-    reactions: reactions.results.filter(r => r.post_id === p.id).map(({ user_id, emoji, name }) => ({ user_id, emoji, name })),
+    comments: of(comments, p.id),
+    reactions: of(reactions, p.id).map(({ user_id, emoji, name }) => ({ user_id, emoji, name })),
+    prayers: of(prayers, p.id).map(({ user_id, name, picture }) => ({ user_id, name, picture })),
   }));
 }
 route('GET', '/communities/:id/posts', async ({ env, user, params, url }) => {
-  await requireMember(env, params.id, user);
+  const m = await requireMember(env, params.id, user);
   const before = Number(url.searchParams.get('before')) || 9e15;
+  const type = url.searchParams.get('type'), day = url.searchParams.get('day');
+  const where = [], args = [];
+  if (type === 'versiculo') where.push('AND p.verse_book IS NOT NULL'); // qualquer publicação com versículo
+  else if (POST_TYPES.includes(type)) { where.push('AND p.type = ?'); args.push(type); }
+  if (type === 'oracao' && url.searchParams.get('open')) where.push('AND p.answered_at IS NULL');
+  if (day !== null && /^\d{1,4}$/.test(day)) { where.push("AND p.type = 'leitura' AND p.plan_day = ?"); args.push(+day); }
   const posts = (await env.DB.prepare(`
     SELECT p.*, u.name AS author_name, u.picture AS author_picture
     FROM posts p JOIN users u ON u.id = p.user_id
-    WHERE p.community_id = ? AND p.created_at < ? ORDER BY p.created_at DESC LIMIT 20`).bind(params.id, before).all()).results;
+    WHERE p.community_id = ? AND p.created_at < ? AND (p.private = 0 OR p.user_id = ? OR ? = 1) ${where.join(' ')}
+    ORDER BY p.created_at DESC LIMIT ${day !== null ? 60 : 20}`).bind(params.id, before, user.id, m.role === 'owner' ? 1 : 0, ...args).all()).results;
   return json(await withExtras(env, posts));
 });
 route('POST', '/communities/:id/posts', async ({ env, ctx, user, body, params }) => {
-  await requireMember(env, params.id, user);
+  const m = await requireMember(env, params.id, user);
   const text = str(body.text, 3000, { name: 'Mensagem' });
   let v = null;
   if (body.verse) {
@@ -509,21 +543,46 @@ route('POST', '/communities/:id/posts', async ({ env, ctx, user, body, params })
       from: int(body.verse.from, 1, 176, 'versículo'), to: int(body.verse.to ?? body.verse.from, 1, 176, 'versículo'),
       text: str(body.verse.text, 4000, { required: true, name: 'Texto do versículo' }),
     };
+    v.list = verseList(body.verse.verses, v.from, v.to);
   }
   if (!text && !v) fail(400, 'Escreva uma mensagem');
+  let type = body.type || (v ? 'versiculo' : 'palavra');
+  if (!POST_TYPES.includes(type)) fail(400, 'Tipo inválido');
+  if (type === 'aviso' && m.role !== 'owner') fail(403, 'Só quem criou o grupo publica avisos');
+  if (type === 'oracao' && !text) fail(400, 'Escreva o pedido de oração');
+  const day = type === 'leitura' ? int(body.day, 0, 3650, 'dia') : null;
+  const priv = type === 'oracao' && body.private ? 1 : 0;
   const p = { id: uid(), created_at: now() };
-  await env.DB.prepare('INSERT INTO posts (id, community_id, user_id, text, verse_book, verse_chapter, verse_from, verse_to, verse_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(p.id, params.id, user.id, text, v?.book ?? null, v?.chapter ?? null, v?.from ?? null, v?.to ?? null, v?.text ?? null, p.created_at).run();
+  const stmts = [];
+  if (type === 'aviso') stmts.push(env.DB.prepare('UPDATE posts SET pinned_at = NULL WHERE community_id = ?').bind(params.id)); // um aviso fixado por vez
+  stmts.push(env.DB.prepare('INSERT INTO posts (id, community_id, user_id, text, verse_book, verse_chapter, verse_from, verse_to, verse_text, created_at, type, verse_list, plan_day, private, pinned_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(p.id, params.id, user.id, text, v?.book ?? null, v?.chapter ?? null, v?.from ?? null, v?.to ?? null, v?.text ?? null, p.created_at, type, v?.list ?? null, day, priv, type === 'aviso' ? p.created_at : null));
+  await env.DB.batch(stmts);
+  const says = { oracao: `${user.name} fez um pedido de oração 🙏`, aviso: `Aviso de ${user.name}: ${cut(text)}`, leitura: `${user.name} comentou a leitura do dia ${day + 1}: ${cut(text)}` }[type]
+    || (text ? `${user.name}: ${cut(text)}` : `${user.name} compartilhou um versículo: “${cut(v?.text, 90)}”`);
   await groupNews(env, ctx, {
-    community: params.id, actor: user.id, type: 'post', post: p.id, text: cut(text || v.text, 140),
-    msg: { title: await groupName(env, params.id), body: text ? `${user.name}: ${cut(text)}` : `${user.name} compartilhou um versículo: “${cut(v.text, 90)}”`, url: `#/comunidade/${params.id}`, tag: groupTag(params.id) },
+    // o texto de um pedido de oração nunca vai para a notificação (aparece na tela bloqueada)
+    community: params.id, actor: user.id, type: 'post', post: p.id, text: type === 'oracao' ? '🙏 Pedido de oração' : cut(text || v.text, 140),
+    only: priv ? 'owner' : null,
+    msg: { title: await groupName(env, params.id), body: says, url: `#/comunidade/${params.id}`, tag: groupTag(params.id) },
   });
   return json({ id: p.id });
+});
+// Conversas do grupo sobre um capítulo (aparecem dentro da leitura)
+route('GET', '/talk/:book/:chapter', async ({ env, user, params }) => {
+  const b = book(params.book), c = int(+params.chapter, 1, 150, 'capítulo');
+  const posts = (await env.DB.prepare(`
+    SELECT p.*, u.name AS author_name, u.picture AS author_picture, c.name AS community_name, m.role AS my_role
+    FROM posts p JOIN members m ON m.community_id = p.community_id AND m.user_id = ?
+    JOIN users u ON u.id = p.user_id JOIN communities c ON c.id = p.community_id
+    WHERE p.verse_book = ? AND p.verse_chapter = ? AND p.private = 0 ORDER BY p.created_at DESC LIMIT 60`).bind(user.id, b, c).all()).results;
+  return json(await withExtras(env, posts));
 });
 async function postWithRole(env, user, postId) {
   const p = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(postId).first();
   if (!p) fail(404, 'Publicação não encontrada');
   const m = await requireMember(env, p.community_id, user);
+  if (!canSee(p, user, m.role)) fail(404, 'Publicação não encontrada');
   return { p, m };
 }
 route('DELETE', '/posts/:id', async ({ env, user, params }) => {
@@ -532,9 +591,50 @@ route('DELETE', '/posts/:id', async ({ env, user, params }) => {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM comments WHERE post_id = ?').bind(p.id),
     env.DB.prepare('DELETE FROM reactions WHERE post_id = ?').bind(p.id),
+    env.DB.prepare('DELETE FROM prayers WHERE post_id = ?').bind(p.id),
     env.DB.prepare('DELETE FROM notifications WHERE post_id = ?').bind(p.id),
     env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(p.id),
   ]);
+  return json({ ok: true });
+});
+// Fixar no topo (só quem criou o grupo; um por vez)
+route('PUT', '/posts/:id/pin', async ({ env, user, body, params }) => {
+  const { p, m } = await postWithRole(env, user, params.id);
+  if (m.role !== 'owner') fail(403, 'Só quem criou o grupo pode fixar');
+  if (p.private) fail(400, 'Um pedido reservado não pode ser fixado');
+  await env.DB.batch([
+    env.DB.prepare('UPDATE posts SET pinned_at = NULL WHERE community_id = ?').bind(p.community_id),
+    ...(body.pinned ? [env.DB.prepare('UPDATE posts SET pinned_at = ? WHERE id = ?').bind(now(), p.id)] : []),
+  ]);
+  return json({ ok: true });
+});
+// "Estou orando"
+route('PUT', '/posts/:id/pray', async ({ env, ctx, user, body, params }) => {
+  const { p } = await postWithRole(env, user, params.id);
+  if (p.type !== 'oracao') fail(400, 'Esta publicação não é um pedido de oração');
+  let fresh = false;
+  if (body.on) {
+    const r = await env.DB.prepare('INSERT OR IGNORE INTO prayers (post_id, user_id, created_at) VALUES (?, ?, ?)').bind(p.id, user.id, now()).run();
+    fresh = !!r.meta?.changes;
+  } else await env.DB.prepare('DELETE FROM prayers WHERE post_id = ? AND user_id = ?').bind(p.id, user.id).run();
+  const before = await env.DB.prepare("SELECT 1 AS x FROM notifications WHERE type = 'pray' AND post_id = ? AND actor_id = ?").bind(p.id, user.id).first();
+  if (fresh && !before && p.user_id !== user.id) {
+    await notify(env, { to: p.user_id, actor: user.id, type: 'pray', community: p.community_id, post: p.id });
+    await pushNow(env, ctx, [p.user_id], { title: await groupName(env, p.community_id), body: `${user.name} está orando por você 🙏`, url: `#/comunidade/${p.community_id}`, tag: 'o' + p.id.replace(/-/g, '').slice(0, 30) });
+  }
+  return json({ prayers: (await withExtras(env, [p]))[0].prayers });
+});
+// Quem pediu conta como Deus respondeu (texto vazio desfaz)
+route('PUT', '/posts/:id/answer', async ({ env, ctx, user, body, params }) => {
+  const { p } = await postWithRole(env, user, params.id);
+  if (p.type !== 'oracao' || p.user_id !== user.id) fail(403, 'Só quem fez o pedido pode contar a resposta');
+  const on = body.answered !== false, answer = str(body.text, 1500, { name: 'Resposta' });
+  await env.DB.prepare('UPDATE posts SET answered_at = ?, answer = ? WHERE id = ?').bind(on ? (p.answered_at || now()) : null, on ? answer : null, p.id).run();
+  if (on && !p.answered_at) {
+    const who = (await env.DB.prepare('SELECT r.user_id FROM prayers r JOIN members m ON m.user_id = r.user_id AND m.community_id = ? WHERE r.post_id = ? AND r.user_id != ?').bind(p.community_id, p.id, user.id).all()).results.map(r => r.user_id);
+    for (const to of who) await notify(env, { to, actor: user.id, type: 'answered', community: p.community_id, post: p.id });
+    if (who.length) await pushNow(env, ctx, who, { title: await groupName(env, p.community_id), body: `O pedido de ${user.name} foi respondido 🙌`, url: `#/comunidade/${p.community_id}`, tag: 'o' + p.id.replace(/-/g, '').slice(0, 30) });
+  }
   return json({ ok: true });
 });
 route('POST', '/posts/:id/comments', async ({ env, ctx, user, body, params }) => {
@@ -542,14 +642,14 @@ route('POST', '/posts/:id/comments', async ({ env, ctx, user, body, params }) =>
   const text = str(body.text, 1000, { required: true, name: 'Comentário' });
   const c = { id: uid(), created_at: now() };
   await env.DB.prepare('INSERT INTO comments (id, post_id, user_id, text, created_at) VALUES (?, ?, ?, ?, ?)').bind(c.id, p.id, user.id, text, c.created_at).run();
-  const gname = await groupName(env, p.community_id);
+  const gname = await groupName(env, p.community_id), prayer = p.type === 'oracao'; // em pedido de oração, a notificação não leva o texto
   if (p.user_id !== user.id) {
-    await notify(env, { to: p.user_id, actor: user.id, type: 'comment', community: p.community_id, post: p.id, text: text.slice(0, 140) });
-    await pushNow(env, ctx, [p.user_id], { title: gname, body: `${user.name} comentou na sua publicação: ${cut(text)}`, url: `#/comunidade/${p.community_id}`, tag: groupTag(p.community_id), urgency: 'high' });
+    await notify(env, { to: p.user_id, actor: user.id, type: 'comment', community: p.community_id, post: p.id, text: prayer ? '🙏 Pedido de oração' : text.slice(0, 140) });
+    await pushNow(env, ctx, [p.user_id], { title: gname, body: prayer ? `${user.name} respondeu ao seu pedido de oração` : `${user.name} comentou na sua publicação: ${cut(text)}`, url: `#/comunidade/${p.community_id}`, tag: groupTag(p.community_id), urgency: 'high' });
   }
   await groupNews(env, ctx, {
-    community: p.community_id, actor: user.id, type: 'gcomment', post: p.id, text: text.slice(0, 140), exclude: [p.user_id],
-    msg: { title: gname, body: `${user.name} comentou: ${cut(text)}`, url: `#/comunidade/${p.community_id}`, tag: groupTag(p.community_id) },
+    community: p.community_id, actor: user.id, type: 'gcomment', post: p.id, text: prayer ? '🙏 Pedido de oração' : text.slice(0, 140), exclude: [p.user_id], only: p.private ? 'owner' : null,
+    msg: { title: gname, body: prayer ? `${user.name} respondeu a um pedido de oração` : `${user.name} comentou: ${cut(text)}`, url: `#/comunidade/${p.community_id}`, tag: groupTag(p.community_id) },
   });
   return json({ id: c.id, post_id: p.id, user_id: user.id, text, created_at: c.created_at, author_name: user.name, author_picture: user.picture });
 });
@@ -562,11 +662,11 @@ route('PUT', '/posts/:id/reaction', async ({ env, ctx, user, body, params }) => 
     stmts.push(env.DB.prepare('INSERT INTO reactions (post_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(post_id, user_id) DO UPDATE SET emoji = excluded.emoji, created_at = excluded.created_at')
       .bind(p.id, user.id, emoji, now()));
     if (p.user_id !== user.id) stmts.push(env.DB.prepare('INSERT INTO notifications (id, user_id, actor_id, type, community_id, post_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(uid(), p.user_id, user.id, 'reaction', p.community_id, p.id, (emoji + ' ' + (p.text || p.verse_text || '')).slice(0, 140), now()));
+      .bind(uid(), p.user_id, user.id, 'reaction', p.community_id, p.id, (emoji + ' ' + (p.type === 'oracao' ? 'Pedido de oração' : p.text || p.verse_text || '')).slice(0, 140), now()));
   } else stmts.push(env.DB.prepare('DELETE FROM reactions WHERE post_id = ? AND user_id = ?').bind(p.id, user.id));
   await env.DB.batch(stmts);
   if (emoji && p.user_id !== user.id) await pushNow(env, ctx, [p.user_id], {
-    title: await groupName(env, p.community_id), body: `${user.name} reagiu ${emoji} à sua publicação: “${cut(p.text || p.verse_text, 80)}”`,
+    title: await groupName(env, p.community_id), body: p.type === 'oracao' ? `${user.name} reagiu ${emoji} ao seu pedido de oração` : `${user.name} reagiu ${emoji} à sua publicação: “${cut(p.text || p.verse_text, 80)}”`,
     url: `#/comunidade/${p.community_id}`, tag: 'r' + p.id.replace(/-/g, '').slice(0, 30),
   });
   const rows = (await env.DB.prepare('SELECT r.user_id, r.emoji, u.name FROM reactions r JOIN users u ON u.id = r.user_id WHERE r.post_id = ? ORDER BY r.created_at').bind(p.id).all()).results;
@@ -605,8 +705,9 @@ async function pushNow(env, ctx, userIds, msg, { group = false } = {}) {
   });
 }
 // Atividade no grupo: aviso no app para todos os membros (menos quem fez) + notificação no celular
-async function groupNews(env, ctx, { community, actor, type, post = null, text = null, exclude = [], msg }) {
-  const members = (await env.DB.prepare('SELECT user_id FROM members WHERE community_id = ?').bind(community).all()).results
+// only: 'owner' avisa só quem criou o grupo (pedido de oração reservado)
+async function groupNews(env, ctx, { community, actor, type, post = null, text = null, exclude = [], only = null, msg }) {
+  const members = (await env.DB.prepare(`SELECT user_id FROM members WHERE community_id = ?${only === 'owner' ? " AND role = 'owner'" : ''}`).bind(community).all()).results
     .map(r => r.user_id).filter(u => u !== actor && !exclude.includes(u));
   if (!members.length) return;
   await env.DB.batch(members.map(u => env.DB.prepare('INSERT INTO notifications (id, user_id, actor_id, type, community_id, post_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -758,7 +859,7 @@ route('GET', '/feed', async ({ env, user, url }) => {
     SELECT p.*, u.name AS author_name, u.picture AS author_picture, c.name AS community_name, m.role AS my_role
     FROM posts p JOIN members m ON m.community_id = p.community_id AND m.user_id = ?
     JOIN users u ON u.id = p.user_id JOIN communities c ON c.id = p.community_id
-    WHERE p.created_at < ? ORDER BY p.created_at DESC LIMIT 20`).bind(user.id, before).all()).results;
+    WHERE p.created_at < ? AND (p.private = 0 OR p.user_id = ? OR m.role = 'owner') ORDER BY p.created_at DESC LIMIT 20`).bind(user.id, before, user.id).all()).results;
   return json(await withExtras(env, posts));
 });
 
@@ -819,7 +920,16 @@ async function docAccess(env, user, id) {
   if (d.owner_id !== user.id) fail(404, 'Nota não encontrada');
   return { d, m: null };
 }
-const docList = rows => rows.map(r => ({ id: r.id, title: r.title, preview: docMeta(r.body).preview, communityId: r.community_id, communityName: r.community_name || null,
+// tarefas da nota: [feitas, total]
+function taskCount(body) {
+  let done = 0, all = 0;
+  for (const m of body.matchAll(/<ul class="tarefas">([\s\S]*?)<\/ul>/g)) { all += (m[1].match(/<li/g) || []).length; done += (m[1].match(/<li data-done="1"/g) || []).length; }
+  return all ? [done, all] : null;
+}
+const DOC_KINDS = ['', 'estudo', 'esboco', 'oracao', 'encontro'];
+const docList = rows => rows.map(r => ({ id: r.id, title: r.title, preview: docMeta(r.body).preview, kind: r.kind || '', pinned: !!r.pinned_at, createdAt: r.created_at,
+  refs: [...new Set([...r.body.matchAll(/data-v="([^"]+)"/g)].map(m => m[1]))].slice(0, 4),
+  tasks: r.body.includes('class="tarefas"') ? taskCount(r.body) : null, communityId: r.community_id, communityName: r.community_name || null,
   updatedAt: r.updated_at, updatedBy: r.updated_by_name || null, ownerId: r.owner_id }));
 route('GET', '/docs', async ({ env, user }) => {
   const rows = (await env.DB.prepare(`
@@ -832,7 +942,7 @@ route('GET', '/docs', async ({ env, user }) => {
 route('GET', '/communities/:id/docs', async ({ env, user, params }) => {
   await requireMember(env, params.id, user);
   const rows = (await env.DB.prepare(`SELECT d.*, u.name AS updated_by_name FROM docs d LEFT JOIN users u ON u.id = d.updated_by
-    WHERE d.community_id = ? ORDER BY d.updated_at DESC LIMIT 300`).bind(params.id).all()).results;
+    WHERE d.community_id = ? ORDER BY d.pinned_at IS NULL, d.updated_at DESC LIMIT 300`).bind(params.id).all()).results;
   return json(docList(rows));
 });
 route('POST', '/docs', async ({ env, user, body }) => {
@@ -842,8 +952,9 @@ route('POST', '/docs', async ({ env, user, body }) => {
   if (n.n >= 1000) fail(429, 'Limite de 1.000 notas por pessoa');
   const text = await cleanBody(body.body || '');
   const d = { id: uid(), t: now() };
-  await env.DB.prepare('INSERT INTO docs (id, owner_id, community_id, title, body, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(d.id, user.id, cid, docMeta(text).title, text, d.t, d.t, user.id).run();
+  const k = DOC_KINDS.includes(body.kind) ? body.kind : '';
+  await env.DB.prepare('INSERT INTO docs (id, owner_id, community_id, title, body, created_at, updated_at, updated_by, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(d.id, user.id, cid, docMeta(text).title, text, d.t, d.t, user.id, k).run();
   return json({ id: d.id, updatedAt: d.t });
 });
 route('GET', '/docs/:id', async ({ env, user, params }) => {
@@ -890,6 +1001,12 @@ route('POST', '/docs/:id/verse', async ({ env, ctx, user, body, params }) => {
   await env.DB.prepare('UPDATE docs SET body = ?, title = ?, updated_at = ?, updated_by = ? WHERE id = ?').bind(text, docMeta(text).title, t, user.id, d.id).run();
   await docNews(env, ctx, user, d, docMeta(text).title);
   return json({ updatedAt: t });
+});
+route('PUT', '/docs/:id/pin', async ({ env, user, body, params }) => {
+  const { d, m } = await docAccess(env, user, params.id);
+  if (d.community_id && m.role !== 'owner' && d.owner_id !== user.id) fail(403, 'Só quem criou a nota ou o grupo pode fixar');
+  await env.DB.prepare('UPDATE docs SET pinned_at = ? WHERE id = ?').bind(body.pinned ? now() : null, d.id).run();
+  return json({ ok: true });
 });
 route('DELETE', '/docs/:id', async ({ env, user, params }) => {
   const { d, m } = await docAccess(env, user, params.id);

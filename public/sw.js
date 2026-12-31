@@ -1,10 +1,10 @@
 // Service worker: funciona offline. Mude VERSION a cada nova publicação.
-const VERSION = 'v19';
+const VERSION = 'v20';
 const SHELL = `shell-${VERSION}`;
 const DATA = 'biblia-dados-v1'; // texto bíblico (não muda entre versões do app)
 // livros com o texto corrigido: a cópia guardada no aparelho é trocada pela nova
 const CORRIGIDOS = ['data/bible/LUK.json', 'data/bible/MRK.json', 'data/bible/ROM.json'];
-const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/plans.js', 'js/core.js', 'js/reader.js', 'js/arrasto.js', 'js/views-home.js', 'js/views-plans.js', 'js/views-bible.js', 'js/views-community.js', 'js/views-you.js', 'js/path.js', 'js/install.js', 'js/notes.js', 'js/push.js', 'js/estudos/estudo.js', 'js/estudos/sinais.js', 'js/estudos/ano.js', 'js/estudos/cenas.js', 'js/mapa/mapa.js', 'js/mapa/indice.js', 'js/mapa/tela.js', 'js/mapa/dados.js', 'js/mapa/geo.js', 'js/mapa/previa.js', 'css/mapa.css', 'data/mapa/base.json', 'data/mapa/lugares.json', 'data/mapa/jornadas.json', 'icons/badge-96.png', 'fonts/literata-latin-opsz-normal.woff2', 'fonts/literata-latin-opsz-italic.woff2', 'fonts/ibm-plex-sans-latin-400-normal.woff2', 'fonts/ibm-plex-sans-latin-500-normal.woff2', 'fonts/ibm-plex-sans-latin-600-normal.woff2', 'data/books.json',
+const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/plans.js', 'js/core.js', 'js/reader.js', 'js/arrasto.js', 'js/views-home.js', 'js/views-plans.js', 'js/views-bible.js', 'js/views-community.js', 'js/grupo/mural.js', 'js/grupo/notas.js', 'js/grupo/perguntas.js', 'js/leitura/leitura.js', 'js/leitura/texto.js', 'js/leitura/ouvir.js', 'js/views-you.js', 'js/path.js', 'js/install.js', 'js/notes.js', 'js/push.js', 'js/estudos/estudo.js', 'js/estudos/sinais.js', 'js/estudos/ano.js', 'js/estudos/cenas.js', 'js/mapa/mapa.js', 'js/mapa/indice.js', 'js/mapa/tela.js', 'js/mapa/dados.js', 'js/mapa/geo.js', 'js/mapa/previa.js', 'css/mapa.css', 'data/mapa/base.json', 'data/mapa/lugares.json', 'data/mapa/jornadas.json', 'icons/badge-96.png', 'fonts/literata-latin-opsz-normal.woff2', 'fonts/literata-latin-opsz-italic.woff2', 'fonts/ibm-plex-sans-latin-400-normal.woff2', 'fonts/ibm-plex-sans-latin-500-normal.woff2', 'fonts/ibm-plex-sans-latin-600-normal.woff2', 'data/books.json',
   'manifest.webmanifest', 'privacidade.html', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -20,7 +20,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/')) return; // dados da conta: sempre da rede
-  if (url.pathname.includes('/data/bible/')) {
+  if (url.pathname.includes('/data/bible/') || url.pathname.includes('/data/ref/')) {
     // texto bíblico: cache primeiro
     e.respondWith(caches.open(DATA).then(async c => {
       const hit = await c.match(e.request);

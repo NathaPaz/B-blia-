@@ -20,13 +20,16 @@ A barra de navegação tem **Hoje · Bíblia · Ler · Grupos · Eu**. O botão 
   - capítulos lidos coloridos.
 
   No leitor, o capítulo abre com o número grande, como numa Bíblia impressa. Você toca em um ou vários versículos para marcar em 6 cores (como um marca-texto), anotar, enviar ao grupo, criar uma imagem ou copiar.
+  **Painel de leitura:** fundo (Linho, Sépia, Noite, Preto ou automático), tamanho, espaço entre linhas, letra, números e um versículo por linha, com amostra na hora; tempo que falta; ponto onde parou; **Ouvir**, com a voz do próprio aparelho; conversas do grupo marcadas no versículo; e **Textos ligados**, com outras passagens sobre o mesmo assunto.
 - **Planos:**
   - **12 temas em 7 dias**: Ansiedade, Amor, Cura, Esperança, Medo, Raiva, Tristeza, Perdão, Gratidão, Família, Fé e Sabedoria;
   - **15 planos da Bíblia**, inclusive o **cronológico**, cada um com uma mini-faixa mostrando que parte da Bíblia percorre.
 - **Grupos:**
-  - mural com respostas;
-  - plano em grupo, com a trilha **Onde cada um está**, que mostra os membros posicionados no caminho;
-  - Encorajar;
+  - capa com a cor do grupo e a linha do caminho, preenchida até o dia de hoje do plano;
+  - **Mural:** a leitura de hoje e quem já leu, o aviso fixado e as publicações por dia. Há quatro tipos: palavra, versículo, pedido de oração e aviso (só quem criou o grupo publica avisos). O que a pessoa começou a escrever fica guardado no aparelho;
+  - **Oração:** o grupo marca “Vou orar”, quem pediu fica sabendo e depois pode contar como Deus respondeu. **Orar agora** mostra um pedido de cada vez. Um pedido pode ser reservado (só quem criou o grupo vê; a regra é aplicada no servidor);
+  - **Leitura:** o texto do dia, a conversa do dia com uma pergunta, a semana de cada pessoa em ordem alfabética (sem ranking) e as próximas leituras;
+  - **Notas:** cartões com o tipo, os versículos, as tarefas e quem editou, e modelos de estudo, esboço, lista de oração e encontro;
   - convite por código ou link;
   - moderação feita por quem criou o grupo.
 - **Reações no mural:** cada publicação do grupo aceita uma reação com emoji por pessoa (🙏 ❤️ 🙌 🔥 e mais 12). Toque numa reação para dar a mesma, toque de novo para tirar, ou use o botão de carinha (ou segure o dedo na publicação) para escolher outra e ver quem reagiu. O autor recebe um aviso em Notificações.
@@ -77,7 +80,7 @@ O app chama a pessoa todos os dias, mesmo fechado. Ela liga as notificações pe
 
 **Atividade dos grupos (para os outros membros):** publicação no mural, comentário, nota do grupo criada ou editada (no máximo um aviso a cada 30 minutos por nota), quem entrou no grupo e quem já fez a leitura do dia no plano do grupo ("Nathan já fez a leitura do dia 12. E você?").
 
-**Sempre chegam (diretos para a pessoa):** **Chamar para ler** (o botão na aba Pessoas do grupo), reações e comentários nas publicações dela.
+**Sempre chegam (diretos para a pessoa):** **Chamar para ler** (na lista de pessoas ou na semana do grupo), reações e comentários nas publicações dela.
 
 Cada pessoa escolhe em Ajustes o horário do lembrete e liga ou desliga cada tipo. O ícone do app mostra o número de avisos não lidos.
 
@@ -115,6 +118,9 @@ public/                 site (o que o navegador baixa)
   js/reader.js           leitor, destaques, anotações, imagem do versículo
   js/arrasto.js          arrastar para o lado muda de capítulo na Bíblia
   js/path.js             a faixa dos 66 livros (o caminho)
+  js/grupo/              mural, oração, notas do grupo e perguntas do dia
+  js/leitura/            painel do texto, ouvir, progresso, conversas no versículo e fim do dia
+  data/ref/              ligações entre versículos: OpenBible.info (CC BY 4.0), as 8 mais votadas de cada versículo
   js/notes.js            notas pessoais e do grupo (editor, versículos recolhidos)
   js/estudos/            estudos ilustrados (textos, cenas e telas)
   js/mapa/               mapa da época (botão, dados, desenho e tela)

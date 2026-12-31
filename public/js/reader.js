@@ -1,10 +1,13 @@
 // Leitor: texto bíblico, seleção de versículos, destaques, anotações, compartilhamento e imagem.
 import {
   S, api, fail, toast, esc, sheet, ask, persist, getBook, bookIdx, verseText, verseRef, highlightOf, notesFor,
-  HL, HL_NAMES, ICON, shareOrCopy, download, timeAgo, prefs, savePrefs, applyTheme,
+  HL, HL_NAMES, ICON, shareOrCopy, download, timeAgo,
 } from './core.js';
 import { sendToNote } from './notes.js';
 import { mapLine, openMap, lerCapitulos } from './mapa/mapa.js';
+import { openTextPanel } from './leitura/texto.js';
+import { ouve, temVoz } from './leitura/ouvir.js';
+import { falasDe, falasSheet, ligacoesSheet, buscaFalas } from './leitura/leitura.js';
 
 /* ---------- texto ---------- */
 export async function renderChapters(list) {
@@ -27,19 +30,9 @@ export async function renderChapters(list) {
   return parts.join('');
 }
 export function fontButton() {
-  return `<button class="tool-btn" data-font-menu aria-label="Tamanho da letra e tema">Aa</button>`;
+  return `<button class="tool-btn" data-font-menu aria-label="Texto: letra, fundo e espaço">Aa</button>`;
 }
-export function openFontMenu() {
-  const d = sheet(`<p class="sheet-title">Texto</p>
-    <div class="field"><span>Tamanho da letra</span><div class="stepper"><button data-f="-1">A−</button><b id="fsz">${prefs.fontSize}</b><button data-f="1">A+</button></div></div>
-    <div class="field"><span>Aparência</span><div class="seg-mini">${[['light', 'Dia'], ['dark', 'Noite'], ['auto', 'Automático']].map(([k, l]) => `<button data-t="${k}" aria-pressed="${prefs.theme === k}">${l}</button>`).join('')}</div></div>`);
-  d.addEventListener('click', e => {
-    const f = e.target.closest('[data-f]'), t = e.target.closest('[data-t]');
-    if (f) { prefs.fontSize = Math.min(30, Math.max(14, prefs.fontSize + +f.dataset.f)); d.querySelector('#fsz').textContent = prefs.fontSize; }
-    if (t) { prefs.theme = t.dataset.t; d.querySelectorAll('[data-t]').forEach(b => b.setAttribute('aria-pressed', b === t)); }
-    if (f || t) { savePrefs(); applyTheme(); }
-  });
-}
+export const openFontMenu = openTextPanel;
 
 /* ---------- seleção ---------- */
 let sel = null; // { book, chapter, verses:Set }
@@ -82,6 +75,7 @@ function showBar() {
   const verses = [...sel.verses].sort((a, b) => a - b);
   const anyHl = verses.some(v => highlightOf(sel.book, sel.chapter, v));
   const notes = S.me.notes.filter(x => x.book === sel.book && x.chapter === sel.chapter && verses.some(v => v >= x.verse && v <= (x.verse_to || x.verse)));
+  const conversas = falasDe(sel.book, sel.chapter, verses);
   if (!bar) { bar = document.createElement('div'); bar.className = 'sel-bar'; document.body.appendChild(bar); }
   bar.innerHTML = `
     <div class="sel-head"><b>${esc(verseRef(sel.book, sel.chapter, verses))}</b><button class="icon-btn" data-x aria-label="Cancelar seleção">${ICON.close}</button></div>
@@ -94,6 +88,7 @@ function showBar() {
       <button data-act="image">${ICON.image}<span>Imagem</span></button>
       <button data-act="copy">${ICON.copy}<span>Copiar</span></button>
     </div>
+    <div class="sel-mais">${conversas.length ? `<button data-act="falas" class="tem">${conversas.length} ${conversas.length === 1 ? 'conversa' : 'conversas'} do grupo</button>` : ''}<button data-act="liga">Textos ligados</button>${temVoz() ? '<button data-act="ouve">Ouvir daqui</button>' : ''}</div>
     ${notes.length ? `<div class="sel-notes">${notes.map(n => `<button data-note="${n.id}">✎ ${esc(n.text.slice(0, 80))}${n.text.length > 80 ? '…' : ''}</button>`).join('')}</div>` : ''}`;
   bar.onclick = async e => {
     const { book, chapter } = sel;
@@ -118,6 +113,9 @@ function showBar() {
     if (n) { const note = S.me.notes.find(x => x.id === n.dataset.note); clearSelection(); return noteSheet(note.book, note.chapter, note.verse, note.verse_to, note); }
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (!act) return;
+    if (act === 'liga') { clearSelection(); return ligacoesSheet(book, chapter, verses); }
+    if (act === 'falas') { clearSelection(); return falasSheet(conversas, verseRef(book, chapter, verses)); }
+    if (act === 'ouve') { const el = document.getElementById(`v-${book}-${chapter}-${verses[0]}`); clearSelection(); return ouve(el.closest('.reader'), { de: el }); }
     const text = await verseText(book, chapter, verses);
     const ref = verseRef(book, chapter, verses);
     clearSelection();
@@ -178,8 +176,9 @@ export async function shareToCommunity(code, c, verses, text) {
     e.target.disabled = true;
     const cid = d.querySelector('input[name=com]:checked').value;
     try {
-      await api('POST', `/communities/${cid}/posts`, { text: d.querySelector('#shareText').value, verse: { book: code, chapter: c, from, to, text } });
+      await api('POST', `/communities/${cid}/posts`, { type: 'versiculo', text: d.querySelector('#shareText').value, verse: { book: code, chapter: c, from, to, verses, text } });
       d.close(); toast('Enviado ao grupo');
+      const art = document.querySelector('.reader:not(.amostra)'); if (art) buscaFalas(art, [[code, c]]);
     } catch (err) { fail(err); e.target.disabled = false; }
   };
 }
