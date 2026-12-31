@@ -9,14 +9,15 @@ Web app instalável (PWA) para ler a Bíblia com planos de leitura, com conta pr
 A barra de navegação tem **Hoje · Bíblia · Ler · Grupos · Eu**. O botão **Ler**, no centro, abre direto a próxima leitura.
 
 - **Hoje:**
-  - a faixa com os capítulos já lidos;
-  - a semana em bolinhas, com os dias seguidos e o seu recorde;
-  - a leitura do dia, com as passagens e o tempo estimado;
-  - o versículo do dia, com Amei, Imagem, Enviar ao grupo e Mais;
-  - as últimas conversas dos seus grupos.
+  - o céu do topo muda com a hora do dia (`js/inicio/ceu.js`);
+  - a leitura vem primeiro: passagem, tempo e um botão, que volta ao versículo onde a pessoa parou. Se ela se atrasou no plano do grupo, também dá para ler a de hoje;
+  - semana, versículo do dia (Amei, Grupo, Imagem e Mais), outros planos, o que acontece em cada grupo, uma marca ou anotação antiga e o caminho;
+  - quem ainda não tem plano escolhe entre três começos.
 - **Bíblia:**
-  - busca por palavras;
-  - livros agrupados por tipo, com uma linha mostrando quanto você já leu de cada um;
+  - busca que entende referências (“jo 3 16”, “1co13”), nomes de livros, palavras e frases entre aspas, com filtro por testamento e por livro. As buscas recentes ficam só no aparelho;
+  - estante com os 66 livros (ou lista com resumo): a cor é o tipo do livro, a largura segue o número de capítulos e a fita dourada mostra quanto já foi lido;
+  - página de cada livro com autor, época, resumo, capítulos para começar e os que têm mapa. Os textos estão em `js/biblia/livros.js`;
+  - passagens por assunto, tiradas de `TOPICS`;
   - capítulos lidos coloridos.
 
   No leitor, o capítulo abre com o número grande, como numa Bíblia impressa. Você toca em um ou vários versículos para marcar em 6 cores (como um marca-texto), anotar, enviar ao grupo, criar uma imagem ou copiar.
@@ -71,7 +72,7 @@ Em todo capítulo que cita lugares há um cartão com a prévia do mapa logo aba
 
 ## Notificações no celular
 
-O app chama a pessoa todos os dias, mesmo fechado. Ela liga as notificações pelo cartão **Deixe o app chamar você para a leitura** (na tela Hoje) ou em **Eu → Ajustes → Notificações no celular**.
+O app chama a pessoa todos os dias, mesmo fechado. Ela liga as notificações pelo cartão **Quer um lembrete para ler?** (na tela Hoje) ou em **Eu → Ajustes → Notificações no celular**.
 
 **Lembretes (no fuso horário da pessoa, no máximo uma vez por dia cada):**
 - **Hora da leitura**, no horário escolhido (padrão 7h), com o trecho do dia: "Dia 12 de Bíblia em 1 ano: Gênesis 34–36 (15 min)". Só chega se a leitura do dia ainda não foi feita. Depois de 2 dias ou mais sem ler, vira **Sentimos sua falta 🙏**.
@@ -118,6 +119,8 @@ public/                 site (o que o navegador baixa)
   js/reader.js           leitor, destaques, anotações, imagem do versículo
   js/arrasto.js          arrastar para o lado muda de capítulo na Bíblia
   js/path.js             a faixa dos 66 livros (o caminho)
+  js/inicio/             o céu da tela inicial
+  js/biblia/             busca, estante e apresentação dos livros
   js/grupo/              mural, oração, notas do grupo e perguntas do dia
   js/leitura/            painel do texto, ouvir, progresso, conversas no versículo e fim do dia
   data/ref/              ligações entre versículos: OpenBible.info (CC BY 4.0), as 8 mais votadas de cada versículo

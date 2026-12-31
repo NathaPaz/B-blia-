@@ -1,84 +1,72 @@
 // Bíblia: busca + livros por tipo (com o quanto já leu de cada um), capítulos e leitor.
-import { S, $view, esc, setHeader, setTab, prefs, savePrefs, getBook, bookIdx, stripTags, ICON } from './core.js';
+import { S, $view, esc, setHeader, setTab, prefs, savePrefs, getBook, bookIdx, verseRef, labelFor, sheet, ICON } from './core.js';
 import { renderChapters, bindReader, fontButton } from './reader.js';
 import { mapButton, ligaMapas } from './mapa/mapa.js';
 import { ligaArrasto } from './arrasto.js';
 import { cercaTexto } from './leitura/leitura.js';
-import { GENRES, genreOf, chaptersRead, readPerBook, ribbonHTML } from './path.js';
+import { genreOf, chaptersRead, readPerBook } from './path.js';
+import { TOPICS, planUnits } from './plans.js';
+import { INDICE } from './mapa/indice.js';
+import { LIVROS } from './biblia/livros.js';
+import { caixaBusca, ligaBusca } from './biblia/busca.js';
+import { estanteHTML, ligaEstante, CAPA } from './biblia/estante.js';
 
-/* ---------- busca ---------- */
-const norm = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-let index = null;
-async function buildIndex(onProgress) {
-  if (index) return index;
-  const out = []; let k = 0;
-  for (const b of S.books) {
-    const data = await getBook(b.id);
-    data.chapters.forEach((vs, ci) => vs.forEach((t, vi) => { const plain = stripTags(t); out.push({ b: b.id, c: ci + 1, v: vi + 1, t: plain, n: norm(plain) }); }));
-    onProgress?.(++k);
-  }
-  return (index = out);
-}
-let lastQuery = '';
+const assunto = (code, c) => LIVROS[code]?.[3].find(x => x[0] === c)?.[1] || '';
+const LIVRO1 = b => (b.words.length === 1 ? 'Abrir o livro' : 'Começar pelo capítulo 1');
 
 export function viewBible() {
   setHeader(null); setTab('bible');
-  const read = chaptersRead();
-  const per = readPerBook(read);
-  const ids = S.books.map(b => b.id);
-  const last = prefs.lastRead;
+  const per = readPerBook(chaptersRead());
+  const last = prefs.lastRead && bookIdx(prefs.lastRead[0]) >= 0 ? prefs.lastRead : null;
+  const rec = (prefs.recentes || []).filter(([k, c]) => bookIdx(k) >= 0 && !(last && k === last[0] && c === last[1])).slice(0, 6);
+  const lb = last && S.books[bookIdx(last[0])];
   $view.innerHTML = `
-    <h1 class="page-title">Bíblia</h1>
-    <p class="page-sub">Bíblia Livre. Toque num livro para escolher o capítulo.</p>
-    <form class="search" id="sf" role="search"><span>${ICON.search}</span><input id="q" type="search" placeholder="Procurar palavras, como “bom pastor”" value="${esc(lastQuery)}" autocomplete="off" enterkeyhint="search" aria-label="Procurar na Bíblia"></form>
-    <div id="results"></div>
+    <header class="biblia-topo"><h1 class="page-title">Bíblia</h1>${caixaBusca()}</header>
     <div id="books">
-      ${last ? `<a class="btn secondary" href="#/biblia/${last[0]}/${last[1]}" style="margin:6px 0 4px">Continuar em ${esc(S.books[bookIdx(last[0])].name)} ${last[1]}</a>` : ''}
-      <div style="margin-top:18px">${ribbonHTML({ read, link: true })}</div>
-      ${GENRES.map(g => `<section class="genre"><h3><i style="background:${g.color}"></i>${g.name}</h3><div class="book-list">${
-        S.books.slice(ids.indexOf(g.from), ids.indexOf(g.to) + 1).map((b, k) => {
-          const bi = ids.indexOf(g.from) + k;
-          const pct = Math.round((per[bi] / b.words.length) * 100);
-          return `<a class="book" href="#/biblia/${b.id}" style="--c:${g.color}">${esc(b.name)}${pct ? `<span class="fill" style="width:${pct}%"></span>` : ''}</a>`;
-        }).join('')}</div></section>`).join('')}
+      ${last ? `<a class="retoma" href="#/biblia/${last[0]}/${last[1]}" style="--capa:${CAPA[genreOf(bookIdx(last[0])).id]}"><span class="grow"><span>Continue de onde parou</span><b>${esc(lb.name)} ${last[1]}</b>${assunto(...last) ? `<span>${esc(assunto(...last))}</span>` : ''}</span>${ICON.chevron}</a>` : ''}
+      ${rec.length ? `<div class="recentes" role="group" aria-label="Abertos há pouco"><span>Há pouco</span>${rec.map(([k, c]) => `<a href="#/biblia/${k}/${c}">${esc(S.books[bookIdx(k)].name)} ${c}</a>`).join('')}</div>` : ''}
+      <div id="estante">${estanteHTML(per)}</div>
+      <h2 class="sec">Quando você precisar</h2>
+      <div class="sg-ideias">${TOPICS.map(t => `<button type="button" data-tema="${t.id}">${esc(t.title)}</button>`).join('')}</div>
+      <p class="est-dica">Tradução: Bíblia Livre.</p>
     </div>`;
-  const form = document.getElementById('sf'), q = document.getElementById('q'), res = document.getElementById('results');
-  form.onsubmit = async e => {
-    e.preventDefault(); q.blur();
-    const query = q.value.trim(); lastQuery = query;
-    document.getElementById('books').hidden = !!query;
-    if (!query) { res.innerHTML = ''; return; }
-    const words = norm(query).split(/\s+/).filter(w => w.length > 1);
-    if (!words.length) return;
-    res.innerHTML = '<p class="loading">Procurando…</p>';
-    const idx = await buildIndex(n => { if (n % 6 === 0) res.innerHTML = `<p class="loading">Abrindo a Bíblia para a busca… ${Math.round(n / 66 * 100)}%</p>`; });
-    const res_ = words.map(w => new RegExp('\\b' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'));
-    const hits = idx.filter(x => res_.every(r => { r.lastIndex = 0; return r.test(x.n); }));
-    const mark = (t, n) => {
-      const spans = [];
-      for (const r of res_) { r.lastIndex = 0; let m; while ((m = r.exec(n))) { let e2 = m.index + m[0].length; while (e2 < n.length && /[a-z0-9]/.test(n[e2])) e2++; spans.push([m.index, e2]); } }
-      spans.sort((a, b) => a[0] - b[0]);
-      let o = '', last2 = 0;
-      for (const [a, b] of spans) { if (a < last2) continue; o += esc(t.slice(last2, a)) + '<mark>' + esc(t.slice(a, b)) + '</mark>'; last2 = b; }
-      return o + esc(t.slice(last2));
-    };
-    res.innerHTML = `<p class="muted small" style="margin:10px 0">${hits.length ? `${hits.length} ${hits.length === 1 ? 'versículo encontrado' : 'versículos encontrados'}${hits.length > 100 ? '. Mostrando os 100 primeiros' : ''}.` : 'Nenhum versículo com essas palavras. Tente menos palavras ou outra forma, como “pastor” em vez de “pastores”.'}</p>` +
-      hits.slice(0, 100).map(x => `<a class="result" href="#/biblia/${x.b}/${x.c}/${x.v}"><b>${esc(S.books[bookIdx(x.b)].name)} ${x.c}:${x.v}</b><span>${mark(x.t, x.n)}</span></a>`).join('') +
-      '<button class="btn secondary" id="clearQ" style="margin-top:16px">Voltar aos livros</button>';
-    document.getElementById('clearQ').onclick = () => { q.value = ''; form.requestSubmit(); };
-  };
-  if (lastQuery) form.requestSubmit();
+  ligaEstante(document.getElementById('estante'), per);
+  ligaBusca(document.getElementById('books'));
+  $view.querySelectorAll('[data-tema]').forEach(x => { x.onclick = () => temaSheet(TOPICS.find(t => t.id === x.dataset.tema)); });
+}
+
+function temaSheet(t) {
+  const dias = planUnits(S.books, t.id), vistos = new Set();
+  sheet(`<p class="sheet-title">${esc(t.title)}</p><p class="muted" style="margin:-6px 0 8px">${esc(t.desc)}</p><div class="menu">${dias.filter(u => { const k = labelFor(S.books, [u], true); return !vistos.has(k) && vistos.add(k); }).map(u => `<a href="#/biblia/${S.books[u[0]].id}/${u[1]}${u[2] > 1 ? `/${u[2]}` : ''}" data-close>${esc(labelFor(S.books, [u], true))}</a>`).join('')}</div>
+    <a class="btn secondary" style="margin-top:14px" href="#/novo/${t.id}" data-close>Ler um por dia, como plano</a>`);
 }
 
 export function viewChapters(code) {
   const bi = bookIdx(code);
   if (bi < 0) return location.replace('#/biblia');
-  const b = S.books[bi];
-  setHeader(b.name, '#/biblia'); setTab('bible');
-  const read = chaptersRead();
-  const g = genreOf(bi);
-  $view.innerHTML = `<p class="muted small" style="margin:8px 0 14px">${g.name}. ${b.words.length} ${b.words.length === 1 ? 'capítulo' : 'capítulos'}; os já lidos nos seus planos aparecem coloridos.</p>
-    <div class="chapter-grid" style="--c:${g.color}">${b.words.map((_, i) => `<a href="#/biblia/${code}/${i + 1}" class="${read.has(`${bi}:${i + 1}`) ? 'read' : ''}">${i + 1}</a>`).join('')}</div>`;
+  const b = S.books[bi], g = genreOf(bi), n = b.words.length, [autor, epoca, tema, chave] = LIVROS[code];
+  setHeader(null); setTab('bible');
+  const read = chaptersRead(), lido = c => read.has(`${bi}:${c}`), lidos = b.words.filter((_, i) => lido(i + 1)).length;
+  const mapas = new Set((INDICE[code] || '').split('|').map(x => parseInt(x)).filter(Boolean));
+  const aqui = prefs.lastRead?.[0] === code ? prefs.lastRead[1] : null;
+  const prox = aqui || (lidos && lidos < n ? b.words.findIndex((_, i) => !lido(i + 1)) + 1 : 1);
+  const min = Math.max(1, Math.round(b.words.reduce((x, y) => x + y, 0) / 200)), tempo = min < 60 ? `${min} min` : `${Math.round(min / 60)} h`;
+  const marcas = S.me.verses.filter(v => v.book === code).sort((x, y) => x.chapter - y.chapter || x.verse - y.verse);
+  const caps = [...new Set(marcas.map(v => v.chapter))].slice(0, 8);
+  const viz = i => S.books[i] && `<a href="#/biblia/${S.books[i].id}">${i < bi ? '‹ ' : ''}${esc(S.books[i].name)}${i > bi ? ' ›' : ''}</a>`;
+  $view.innerHTML = `
+    <header class="capa-livro" style="--capa:${CAPA[g.id]}">
+      <a class="capa-volta" href="#/biblia">${ICON.chevron}Livros</a>
+      <h1>${esc(b.name)}</h1><p>${esc(tema)}</p>
+      <a class="btn" href="#/biblia/${code}/${prox}">${aqui ? `Continuar no capítulo ${aqui}` : lidos && lidos < n ? `Ler o capítulo ${prox}` : LIVRO1(b)}</a>
+    </header>
+    <dl class="ficha"><div><dt>Quem escreveu</dt><dd>${esc(autor)}</dd></div><div><dt>Quando</dt><dd>${esc(epoca)}</dd></div><div><dt>Tamanho</dt><dd>${n} ${n === 1 ? 'capítulo' : 'capítulos'}, cerca de ${tempo} de leitura</dd></div></dl>
+    ${n > 1 ? `<h2 class="sec">Por onde começar</h2><ul class="chaves">${chave.map(([c, t]) => `<li><a href="#/biblia/${code}/${c}"><i style="--c:${g.color}">${c}</i><span class="grow">${esc(t)}</span>${lido(c) ? `<span class="lido">${ICON.check}<span class="sr">lido</span></span>` : ''}</a></li>`).join('')}</ul>` : ''}
+    <h2 class="sec">Capítulos${lidos ? `<span class="muted small">${lidos} de ${n} lidos</span>` : ''}</h2>
+    <div class="chapter-grid" style="--c:${g.color}">${b.words.map((_, i) => { const c = i + 1; return `<a href="#/biblia/${code}/${c}" class="${lido(c) ? 'read' : ''}${aqui === c ? ' aqui' : ''}" aria-label="Capítulo ${c}${lido(c) ? ', lido' : ''}${mapas.has(c) ? ', com mapa' : ''}">${c}${mapas.has(c) ? '<i class="tem-mapa"></i>' : ''}</a>`; }).join('')}</div>
+    ${mapas.size || lidos ? `<p class="grade-leg">${lidos ? `<span><i class="q" style="--c:${g.color}"></i>Já lido</span>` : ''}${mapas.size ? '<span><i class="tem-mapa"></i>Tem mapa da época</span>' : ''}</p>` : ''}
+    ${caps.length ? `<h2 class="sec">Suas marcas neste livro</h2><div class="recentes solto">${caps.map(c => { const v = marcas.filter(x => x.chapter === c).map(x => x.verse); return `<a href="#/biblia/${code}/${c}/${v[0]}">${esc(verseRef(code, c, v))}</a>`; }).join('')}</div>` : ''}
+    <nav class="chapter-nav" aria-label="Outros livros">${viz(bi - 1) || '<span></span>'}${viz(bi + 1) || ''}</nav>`;
 }
 
 export async function viewChapter(code, c, focusV) {
@@ -87,7 +75,8 @@ export async function viewChapter(code, c, focusV) {
   const b = S.books[bi];
   c = Math.min(Math.max(1, c), b.words.length);
   setHeader(null); setTab('bible');
-  prefs.lastRead = [code, c]; savePrefs();
+  if (!focusV) prefs.lastRead = [code, c]; // abrir um versículo solto (busca, ligação) não muda onde a leitura parou
+  prefs.recentes = [[code, c], ...(prefs.recentes || []).filter(([k, n]) => k !== code || n !== c)].slice(0, 8); savePrefs();
   const prev = c > 1 ? [code, c - 1] : bi > 0 ? [S.books[bi - 1].id, S.books[bi - 1].words.length] : null;
   const next = c < b.words.length ? [code, c + 1] : bi < S.books.length - 1 ? [S.books[bi + 1].id, 1] : null;
   const nm = ([k, n]) => `${S.books[bookIdx(k)].name} ${n}`;

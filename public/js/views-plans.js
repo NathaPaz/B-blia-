@@ -113,7 +113,7 @@ export function planConfigForm(def, sel) {
     ${def.durations.length > 1 ? `<h2 class="sec">Em quanto tempo?</h2>
     <div class="choices cols">${def.durations.map(d => `<button type="button" class="choice" data-days="${d}" aria-pressed="${sel.days === d}"><b>${durationLabel(d)}</b><span>cerca de ${minutes(total / d)} min por dia</span></button>`).join('')}</div>` : ''}
     <div class="field"><label for="start">Começar em</label><input type="date" id="start" value="${sel.start}"></div>
-    <p class="summary">São <b>${days.length} dias</b>, com cerca de <b>${minutes(total / days.length)} minutos</b> por dia. Termina em <b>${end.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' })}</b>.</p>
+    <p class="summary">São <b>${days.length} dias</b>, com cerca de <b>${minutes(total / days.length)} min</b> por dia. Termina em <b>${end.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' })}</b>.</p>
     <h2 class="sec">${def.topic ? 'As leituras' : 'Os primeiros dias'}</h2>
     <ul class="days">${days.slice(0, def.topic ? 7 : 3).map((d, i) => `<li class="day preview"><div class="num"><b>${i + 1}</b></div><div class="ref">${labelFor(S.books, d, true)}</div></li>`).join('')}</ul>`;
 }

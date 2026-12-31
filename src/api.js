@@ -835,6 +835,7 @@ route('GET', '/stats', async ({ env, user, url }) => {
     streak: current, bestStreak: best,
     daysThisYear: days.filter(d => d.startsWith(today.slice(0, 4))).length,
     yearDays: days.filter(d => d.startsWith(today.slice(0, 4))),
+    recentDays: days.slice(-14), // a semana da tela inicial atravessa a virada do ano
     encouragements, communities, sharedVerses: posts,
   });
 });

@@ -20,10 +20,17 @@ export function genreOf(bi) {
 
 // capítulos lidos em todos os planos: Set de "bi:c"
 export function chaptersRead() {
-  const set = new Set();
+  const set = new Set(), partes = {};
   for (const p of S.me.plans) {
     const days = planDays(p);
-    for (const d of Object.keys(p.done)) for (const u of days[d] || []) set.add(`${u[0]}:${u[1]}`);
+    for (const d of Object.keys(p.done)) for (const u of days[d] || []) {
+      const k = `${u[0]}:${u[1]}`;
+      if (!u[2]) { set.add(k); continue; }
+      // um trecho só conta como capítulo quando os trechos lidos cobrem o capítulo todo
+      const vs = (partes[k] ||= new Set());
+      for (let v = u[2]; v <= u[3]; v++) vs.add(v);
+      if (vs.size >= S.books[u[0]].verses[u[1] - 1]) set.add(k);
+    }
   }
   return set;
 }

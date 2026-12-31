@@ -179,7 +179,10 @@ export function sheet(html, cls = '') {
   const d = document.createElement('div');
   d.className = 'modal';
   d.innerHTML = `<div class="sheet ${cls}" role="dialog" aria-modal="true"><div class="grabber"></div>${html}</div>`;
-  d.close = () => { d.remove(); d.onclose?.(); };
+  const tecla = e => { if (e.key === 'Escape' && [...document.querySelectorAll('.modal')].pop() === d) d.close(); };
+  const mudou = () => d.close();
+  document.addEventListener('keydown', tecla); addEventListener('hashchange', mudou); // Esc fecha; mudar de tela também
+  d.close = () => { document.removeEventListener('keydown', tecla); removeEventListener('hashchange', mudou); d.remove(); d.onclose?.(); };
   d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-close]')) d.close(); });
   document.body.appendChild(d);
   return d;

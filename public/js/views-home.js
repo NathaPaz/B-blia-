@@ -2,11 +2,14 @@
 import { votdFor, parseRef } from './plans.js';
 import {
   S, $view, api, fail, toast, esc, sheet, setHeader, setTab, avatar, timeAgo, greeting, prefs, savePrefs, ICON,
-  activePlan, planInfo, planName, labelFor, minutes, wordsOf, toISO, todayDate, addDays,
+  activePlan, planInfo, planName, labelFor, minutes, wordsOf, toISO, fromISO, dayDiff, fmtLong, todayDate, addDays, HL, markColor,
   verseText, verseRef, persist,
 } from './core.js';
 import { imageSheet, shareToCommunity, noteSheet } from './reader.js';
-import { ribbonHTML, legendHTML, chaptersRead } from './path.js';
+import { ribbonHTML, legendHTML, chaptersRead, planCover, genreOf } from './path.js';
+import { ceuHTML } from './inicio/ceu.js';
+import { ligacoesSheet } from './leitura/leitura.js';
+import { GI, rostos, firstName } from './grupo/mural.js';
 import { isStudy, studyThumb, studyTitle } from './estudos/estudo.js';
 import { pushState, enablePush, setBadge } from './push.js';
 
@@ -19,15 +22,13 @@ export async function loadUnread() {
 const fmtInt = n => n.toLocaleString('pt-BR');
 
 export function weekHTML() {
-  const st = S.stats || { streak: 0, bestStreak: 0, yearDays: [] };
-  const set = new Set(st.yearDays || []);
-  const today = todayDate();
-  const letters = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
-  const days = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6));
-  return `<div class="week">
-    <ol>${days.map((d, i) => `<li class="${set.has(toISO(d)) ? 'on' : ''}${i === 6 ? ' today' : ''}">${letters[d.getDay()]}<span></span></li>`).join('')}</ol>
-    <p><b>${st.streak} ${st.streak === 1 ? 'dia' : 'dias'}</b>${st.streak === 1 ? 'seguido' : 'seguidos'}. Recorde: ${st.bestStreak}.</p>
-  </div>`;
+  const st = S.stats || { streak: 0, yearDays: [] };
+  const set = new Set(st.recentDays || st.yearDays || []);
+  const today = todayDate(), letras = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+  const dias = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6)), n = dias.filter(d => set.has(toISO(d))).length;
+  const frase = st.streak > 1 ? `${st.streak} dias seguidos por aqui` : n > 1 ? `${n} dos últimos 7 dias por aqui` : 'Que bom ver você aqui hoje';
+  return `<section class="semana-eu" aria-label="Sua semana"><p>${frase}</p>
+    <ol>${dias.map((d, i) => `<li class="${set.has(toISO(d)) ? 'on' : ''}${i === 6 ? ' hj' : ''}"><i>${set.has(toISO(d)) ? ICON.check : ''}</i>${i === 6 ? 'hoje' : letras[d.getDay()]}</li>`).join('')}</ol></section>`;
 }
 
 /* cartão para ligar as notificações (volta a aparecer 2 dias depois de "Agora não") */
@@ -37,9 +38,9 @@ function pushCardHTML() {
   if (prefs.pushLater && Date.now() - prefs.pushLater < 2 * 86400000) return '';
   return `<section class="push-card" id="pushCard" aria-label="Notificações">
     <div class="push-ico">${ICON.bell}</div>
-    <div class="grow"><p class="push-title">Deixe o app chamar você para a leitura</p>
-      <p class="meta">Um lembrete na hora que você escolher, o versículo do dia e os recados do seu grupo, direto no celular.</p>
-      <div class="row"><button class="btn primary" id="pushOn">Ativar notificações</button><button class="btn secondary" id="pushLater">Agora não</button></div></div>
+    <div class="grow"><p class="push-title">Quer um lembrete para ler?</p>
+      <p class="meta">Na hora que você escolher, junto com os recados do grupo.</p>
+      <div class="row"><button class="btn primary" id="pushOn">Ativar</button><button class="btn secondary" id="pushLater">Agora não</button></div></div>
   </section>`;
 }
 function bindPushCard() {
@@ -53,88 +54,122 @@ function bindPushCard() {
   document.getElementById('pushLater').onclick = () => { prefs.pushLater = Date.now(); savePrefs(); document.getElementById('pushCard')?.remove(); };
 }
 
+/* ---------- a leitura de hoje ---------- */
+const partesDe = units => labelFor(S.books, units, true).split('; ');
+function leituraHTML(plan) {
+  const info = planInfo(plan), g = !!plan.communityId;
+  if (info.finished) return `<section class="hoje-leitura"><div class="hl-topo"><span>${esc(planName(plan))}</span></div><h2>Você chegou ao fim deste plano</h2><p class="hl-meta">Foram ${info.days.length} dias. Que tal o próximo?</p><a class="btn primary" href="#/planos">Escolher outro plano</a><a class="link-btn hl-extra" href="#/plano/${plan.id}">Rever este plano</a></section>`;
+  const i = info.next, units = info.days[i], url = `#/plano/${plan.id}/dia/${i}`;
+  const leuHoje = !info.notStarted && !!plan.done[info.todayIdx], atras = i < info.idx ? info.idx - i : 0;
+  const ponto = prefs.ponto?.h === url && prefs.ponto.v.match(/^v-(\w+)-(\d+)-(\d+)$/);
+  const aviso = info.notStarted ? `Começa ${fmtLong(info.start)}. Se quiser, já pode ler.` : leuHoje && !atras ? 'A leitura de hoje está feita. Se quiser adiantar, a próxima é esta.' : atras ? `Você parou no dia ${i + 1}. Continue daqui, sem pressa.` : '';
+  return `<section class="hoje-leitura" aria-label="Leitura de hoje">
+    <div class="hl-topo"><span>${esc(planName(plan))}</span><a href="#/planos">Trocar de plano</a></div>
+    ${leuHoje && !atras ? `<p class="hl-feito">${ICON.check}Leitura de hoje feita</p>` : ''}
+    ${isStudy(plan.kind) ? `<a class="hoje-estudo" href="${url}">${studyThumb(plan.kind, i, false)}<b>${esc(studyTitle(plan.kind, i))}</b></a>` : ''}
+    <h2${isStudy(plan.kind) ? ' class="menor"' : ''}>${partesDe(units).map(esc).join('<br>')}</h2>
+    <p class="hl-meta">Dia ${i + 1} de ${info.days.length}, ${minutes(wordsOf(units))} min de leitura</p>
+    ${aviso ? `<p class="hl-aviso">${aviso}</p>` : ''}
+    <a class="btn ${leuHoje && !atras ? 'secondary' : 'primary'}" href="${url}">${ponto ? `Continuar de ${esc(verseRef(ponto[1], +ponto[2], +ponto[3]))}` : leuHoje && !atras ? 'Adiantar a leitura' : 'Ler agora'}</a>
+    ${atras && g ? `<a class="link-btn hl-extra" href="#/plano/${plan.id}/dia/${info.todayIdx}">Ou ler o de hoje com o grupo: ${esc(partesDe(info.days[info.todayIdx]).join('; '))}</a>` : ''}
+    <div class="hl-grupo" data-grupo="${plan.communityId || ''}"></div></section>`;
+}
+function comecoHTML() {
+  const op = [['gospels', 'Conhecer Jesus', 'Os quatro Evangelhos, em 30 dias'], ['e-sinais', 'Um milagre por dia', '35 dias com cenas para tocar'], ['e-ano', 'A Bíblia toda', 'Um ano, com uma reflexão por dia']];
+  return `<section class="hoje-leitura"><h2>Por onde você quer começar?</h2><p class="hl-meta">Um pouco por dia já basta. O app guarda onde você parou.</p>
+    <div class="comecos">${op.map(([id, t, d]) => `<a href="#/novo/${id}">${ribbonHTML({ cover: planCover(id), thin: true })}<b>${t}</b><span>${d}</span></a>`).join('')}</div>
+    <a class="btn secondary" href="#/planos">Ver todos os planos</a><a class="link-btn hl-extra" href="#/biblia">Só quero abrir a Bíblia</a></section>`;
+}
+function outrosHTML(ativo) {
+  const l = S.me.plans.filter(p => p !== ativo && !planInfo(p).finished);
+  if (!l.length) return '';
+  return `<h2 class="sec">Seus outros planos</h2><ul class="outros">${l.slice(0, 4).map(p => {
+    const f = planInfo(p), feito = !f.notStarted && !!p.done[f.todayIdx] && f.next >= f.idx;
+    return `<li><a href="#/plano/${p.id}/dia/${f.next}"><span class="grow"><b>${esc(planName(p))}</b><span>${feito ? 'Feito hoje. A seguir, ' : ''}${esc(partesDe(f.days[f.next]).join('; '))}</span></span>${feito ? `<i class="feito">${ICON.check}</i>` : ICON.chevron}</a></li>`;
+  }).join('')}</ul>`;
+}
+/* ---------- da sua Bíblia: um versículo marcado ou anotação de outro dia ---------- */
+function lembranca(day) {
+  const velho = Date.now() - 2 * 86400000;
+  const l = [...S.me.notes.filter(n => n.created_at < velho).map(n => ({ t: 'nota', b: n.book, c: n.chapter, v: range(n.verse, n.verse_to || n.verse), em: n.created_at, texto: n.text })),
+    ...juntaMarcas(S.me.verses.filter(v => v.created_at < velho))].sort((a, b) => a.em - b.em);
+  return l.length ? l[Math.floor(day / 86400000) % l.length] : null;
+}
+const range = (a, b) => { const r = []; for (let v = a; v <= b; v++) r.push(v); return r; };
+function juntaMarcas(vs) { // versículos vizinhos marcados juntos viram um só
+  const o = [];
+  for (const v of vs.slice().sort((a, b) => a.book.localeCompare(b.book) || a.chapter - b.chapter || a.verse - b.verse)) {
+    const u = o[o.length - 1];
+    if (u && u.b === v.book && u.c === v.chapter && u.v[u.v.length - 1] === v.verse - 1 && u.v.length < 4) u.v.push(v.verse);
+    else o.push({ t: 'marca', b: v.book, c: v.chapter, v: [v.verse], em: v.created_at, cor: v.color });
+  }
+  return o;
+}
+const quando = ms => { const d = Math.round((Date.now() - ms) / 86400000); return d < 14 ? `há ${d} dias` : d < 60 ? `há ${Math.round(d / 7)} semanas` : d < 365 ? `há ${Math.round(d / 30)} meses` : `há ${d < 550 ? 'um ano' : 'mais de um ano'}`; };
+
 export async function viewToday() {
   setHeader(null); setTab('home');
   const u = S.me.user;
   const day = todayDate(), iso = toISO(day);
   const read = chaptersRead();
-  const plan = activePlan();
-  let here = null, readingBlock;
-  if (plan) {
-    const info = planInfo(plan);
-    const show = info.next === -1 ? info.todayIdx : info.next;
-    const units = info.days[show];
-    here = units[0]?.[0] ?? null;
-    const status = info.finished ? 'Plano concluído.' : show < info.idx ? `Você está ${info.idx - show} ${info.idx - show === 1 ? 'dia' : 'dias'} atrás. Sem pressa: continue daqui.` : show > info.idx ? 'Hoje já está lido. Quer adiantar?' : 'Leitura de hoje';
-    readingBlock = `<section class="reading" aria-label="Leitura do dia">
-      <div class="reading-plan"><p class="label">${esc(planName(plan))}</p><a href="#/planos">Trocar</a></div>
-      <p class="meta">${status}</p>
-      ${isStudy(plan.kind) ? `<a class="hoje-estudo" href="#/plano/${plan.id}/dia/${show}">${studyThumb(plan.kind, show, !!plan.done[show])}<b>${esc(studyTitle(plan.kind, show))}</b></a>` : ''}
-      <ul class="passages">${labelFor(S.books, units, true).split('; ').map(p => `<li>${esc(p)}</li>`).join('')}</ul>
-      <p class="meta">Dia ${show + 1} de ${info.days.length}, cerca de ${minutes(wordsOf(units))} minutos.</p>
-      <a class="btn primary" href="#/plano/${plan.id}/dia/${show}">${info.finished ? 'Reler' : 'Ler agora'}</a>
-    </section>`;
-  } else {
-    readingBlock = `<section class="reading"><p class="lede" style="margin:0 0 6px">Você ainda não tem um plano de leitura.</p>
-      <p class="meta">Escolha um para ler um pouco por dia: a Bíblia toda, em ordem cronológica, o Novo Testamento ou um tema como Ansiedade ou Fé.</p>
-      <a class="btn primary" href="#/planos">Escolher um plano</a></section>`;
-  }
+  const plan = activePlan(), info = plan && planInfo(plan);
+  const here = info && !info.finished ? info.days[info.next][0]?.[0] ?? null : null;
   const ref = votdFor(day);
   const unit = parseRef(S.books, ref)[0];
   const code = S.books[unit[0]].id, c = unit[1];
-  const verses = []; for (let v = unit[2] || 1; v <= (unit[3] || unit[2] || 1); v++) verses.push(v);
-  const ref2 = verseRef(code, c, verses);
+  const verses = range(unit[2] || 1, unit[3] || unit[2] || 1);
+  const ref2 = verseRef(code, c, verses), lem = lembranca(+day);
 
   $view.innerHTML = `
-    <header class="today-head">
-      <div><p class="date">${day.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
-        <h1 class="page-title">${greeting()}, ${esc(u.name.split(' ')[0])}.</h1></div>
-      <a class="bell" href="#/notificacoes" aria-label="Notificações">${ICON.bell}${S.unread ? `<i class="badge-n">${S.unread}</i>` : ''}</a>
-    </header>
-    <section class="path" aria-label="Seu caminho pela Bíblia">
-      <div class="path-head"><p>Você já leu <b>${fmtInt(read.size)}</b> dos 1.189 capítulos.</p><a class="link-btn small" href="#/biblia">Ver livros</a></div>
-      ${ribbonHTML({ read, here, link: true })}
-      ${legendHTML()}
-    </section>
+    <header class="abre">${ceuHTML()}
+      <div class="abre-t"><div><p>${day.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}</p><h1>${greeting()}, ${esc(u.name.split(' ')[0])}</h1></div>
+        <a class="bell" href="#/notificacoes" aria-label="${S.unread ? `Notificações, ${S.unread} novas` : 'Notificações'}">${ICON.bell}${S.unread ? `<i class="badge-n">${S.unread > 9 ? '9+' : S.unread}</i>` : ''}</a></div></header>
+    ${plan ? leituraHTML(plan) : comecoHTML()}
     ${weekHTML()}
     ${pushCardHTML()}
-    ${readingBlock}
-    <section class="votd" aria-label="Versículo do dia">
-      <p class="label">Versículo do dia</p>
+    <section class="palavra-dia" aria-label="Versículo do dia">
+      <p class="pd-t">Versículo do dia</p>
       <blockquote id="votdText">…</blockquote>
-      <cite>${esc(ref2)}</cite>
-      <div class="text-actions">
-        <button id="like">${ICON.heart}<span>Amei</span></button>
-        <button id="vimg">${ICON.image}Imagem</button>
-        <button id="vgroup">${ICON.people}Enviar ao grupo</button>
-        <button id="vmore">${ICON.more}Mais</button>
-      </div>
+      <a class="pd-ref" href="#/biblia/${code}/${c}/${verses[0]}">${esc(ref2)}</a>
+      <div class="pd-acoes"><button id="like">${ICON.heart}<span>Amei</span></button><button id="vgroup">${ICON.people}<span>Grupo</span></button><button id="vimg">${ICON.image}<span>Imagem</span></button><button id="vmore">${ICON.more}<span>Mais</span></button></div>
     </section>
-    <h2 class="sec">Nos seus grupos <a href="#/grupos">Ver grupos</a></h2>
-    <div id="groupPeek"><p class="muted small">Carregando…</p></div>`;
+    ${outrosHTML(plan)}
+    <div id="groupPeek"></div>
+    ${lem ? `<section class="lembra"><h2 class="sec">Da sua Bíblia</h2><a href="#/biblia/${lem.b}/${lem.c}/${lem.v[0]}" style="--hl:${HL[lem.cor] || 'var(--lapis)'}"><p id="lemText">…</p><span><b>${esc(verseRef(lem.b, lem.c, lem.v))}</b> ${lem.t === 'nota' ? `Você anotou ${quando(lem.em)}` : `Você marcou ${quando(lem.em)}`}</span>${lem.t === 'nota' ? `<q>${esc(lem.texto.length > 180 ? lem.texto.slice(0, 180) + '…' : lem.texto)}</q>` : ''}</a></section>` : ''}
+    <section class="caminho-eu" aria-label="Seu caminho pela Bíblia">
+      <h2 class="sec">Seu caminho pela Bíblia<a href="#/biblia">Ver livros</a></h2>
+      <p>${read.size ? `<b>${fmtInt(read.size)}</b> de 1.189 capítulos lidos${here !== null ? `. Agora você está em <b>${esc(S.books[here].name)}</b>, ${genreOf(here).id === 'lei' || genreOf(here).id === 'poe' ? 'na' : 'em'} ${esc(genreOf(here).name)}` : ''}.` : 'Cada faixa é um livro. Elas ganham cor conforme você lê.'}</p>
+      ${ribbonHTML({ read, here })}${legendHTML()}
+    </section>`;
 
+  bindPushCard();
+  if (lem) verseText(lem.b, lem.c, lem.v).then(t => { const e = document.getElementById('lemText'); if (e) e.textContent = t; }).catch(() => {});
+  espiaGrupos(plan);
   const text = await verseText(code, c, verses).catch(() => '');
   const tEl = document.getElementById('votdText');
   if (!tEl) return;
-  tEl.textContent = text;
+  tEl.textContent = text || 'O texto não carregou. Verifique a conexão.';
+  if (text.length > 170) tEl.classList.add('longo');
   const likeBtn = document.getElementById('like');
   const setLike = s => {
-    likeBtn.innerHTML = `${s.liked ? ICON.heartFill : ICON.heart}<span>Amei${s.likes ? ` (${fmtInt(s.likes)})` : ''}</span>`;
-    likeBtn.classList.toggle('liked', !!s.liked); likeBtn.dataset.liked = s.liked ? '1' : '';
+    likeBtn.innerHTML = `${s.liked ? ICON.heartFill : ICON.heart}<span>${s.likes ? fmtInt(s.likes) : 'Amei'}</span>`;
+    likeBtn.setAttribute('aria-label', `Amei${s.likes ? `, ${s.likes} pessoas` : ''}`); likeBtn.setAttribute('aria-pressed', !!s.liked);
+    likeBtn.dataset.liked = s.liked ? '1' : '';
   };
   api('GET', `/votd/${iso}`).then(setLike).catch(() => {});
   likeBtn.onclick = async () => { try { setLike(await api('POST', `/votd/${iso}/like`, { liked: !likeBtn.dataset.liked })); } catch (e) { fail(e); } };
-  bindPushCard();
   document.getElementById('vimg').onclick = () => imageSheet(text, ref2);
   document.getElementById('vgroup').onclick = () => shareToCommunity(code, c, verses, text);
   document.getElementById('vmore').onclick = () => {
-    const d = sheet(`<p class="sheet-title">${esc(ref2)}</p><div class="choices">
-      <button class="choice" data-m="hl"><b>Marcar com açafrão</b><span>Fica destacado na sua Bíblia</span></button>
-      <button class="choice" data-m="note"><b>Escrever no diário</b><span>Uma anotação presa a este versículo</span></button>
-      <button class="choice" data-m="copy"><b>Copiar o texto</b></button>
-      <a class="choice" href="#/biblia/${code}/${c}/${verses[0]}" data-close><b>Ler o capítulo inteiro</b></a></div>`);
+    const d = sheet(`<p class="sheet-title">${esc(ref2)}</p><div class="menu">
+      <a href="#/biblia/${code}/${c}/${verses[0]}" data-close>${ICON.plan}Ler o capítulo inteiro</a>
+      <button data-m="liga">${ICON.search}Ver textos ligados</button>
+      <button data-m="hl">${ICON.pen}Marcar na minha Bíblia</button>
+      <button data-m="note">${ICON.note}Escrever no diário</button>
+      <button data-m="copy">${ICON.copy}Copiar o texto</button></div>`);
     d.addEventListener('click', async e => {
       const m = e.target.closest('[data-m]')?.dataset.m; if (!m) return; d.close();
+      if (m === 'liga') return ligacoesSheet(code, c, verses);
       if (m === 'note') return noteSheet(code, c, verses[0], verses[verses.length - 1], null);
       if (m === 'copy') { try { await navigator.clipboard.writeText(`“${text}” — ${ref2} (BLIVRE)`); toast('Texto copiado'); } catch { toast('Não foi possível copiar'); } return; }
       try {
@@ -144,16 +179,31 @@ export async function viewToday() {
       } catch (err) { fail(err); }
     });
   };
-  // espiada nos grupos
-  try {
-    const posts = await api('GET', '/feed');
-    const box = document.getElementById('groupPeek'); if (!box) return;
-    box.innerHTML = posts.length ? posts.slice(0, 2).map(p => `<a class="post" href="#/comunidade/${p.community_id}" style="display:block">
-        <header>${avatar(p.author_name, p.author_picture, 32)}<div class="grow"><b>${esc(p.author_name)}</b> <span class="muted small">em ${esc(p.community_name)}, ${timeAgo(p.created_at)}</span></div></header>
-        ${p.text ? `<p class="post-text" style="margin-bottom:0">${esc(p.text.length > 160 ? p.text.slice(0, 160) + '…' : p.text)}</p>` : ''}
-        ${p.verse_book ? `<p class="muted small" style="margin:6px 0 0">Compartilhou ${esc(verseRef(p.verse_book, p.verse_chapter, p.verse_from))}</p>` : ''}</a>`).join('')
-      : '<p class="muted">Leia junto com sua família, célula ou ministério. <a class="link-btn" href="#/grupos">Criar ou entrar num grupo</a></p>';
-  } catch { document.getElementById('groupPeek')?.remove(); }
+}
+// O que está acontecendo nos grupos: quem já leu, pedidos de oração e a última conversa
+async function espiaGrupos(plan) {
+  const box = document.getElementById('groupPeek');
+  let grupos, posts;
+  try { [grupos, posts] = await Promise.all([api('GET', '/communities'), api('GET', '/feed')]); } catch { return; }
+  if (!box?.isConnected) return;
+  if (!grupos.length) { box.innerHTML = `<section class="convite-grupo"><div class="grow"><h2>Ler junto ajuda a continuar</h2><p>Chame a família ou a célula: cada um lê no seu celular e vocês conversam sobre o texto.</p></div><a class="btn secondary" href="#/grupos">Criar ou entrar num grupo</a></section>`; return; }
+  const deHoje = g => { const p = S.me.plans.find(x => x.communityId === g.id); return p ? dayDiff(fromISO(p.start), todayDate()) : -1; };
+  const det = await Promise.all(grupos.slice(0, 3).map(g => api('GET', `/communities/${g.id}?today=${deHoje(g)}`).catch(() => null)));
+  if (!box.isConnected) return;
+  const leram = (g, d) => (d?.members || []).filter(m => (m.week || []).includes(deHoje(g)));
+  box.innerHTML = `<h2 class="sec">Nos seus grupos<a href="#/grupos">Ver todos</a></h2><div class="espia">${grupos.slice(0, 3).map((g, i) => {
+    const d = det[i], L = leram(g, d), p = posts.find(x => x.community_id === g.id);
+    const fala = p && (p.type === 'oracao' ? 'fez um pedido de oração' : p.text ? `“${p.text.length > 110 ? p.text.slice(0, 110) + '…' : p.text}”` : `compartilhou ${verseRef(p.verse_book, p.verse_chapter, p.verse_from)}`);
+    return `<a href="#/comunidade/${g.id}" style="--g:${markColor(g.id)}"><h3>${esc(g.name)}</h3>
+      ${p ? `<span class="es-fala">${avatar(p.author_name, p.author_picture, 34)}<span><b>${esc(firstName(p.author_name))}</b> ${esc(fala)}<br><span class="muted small">${timeAgo(p.created_at)}</span></span></span>` : '<span class="muted">Ainda sem conversa. Comece você.</span>'}
+      ${d && (d.plan || d.openPrayers) ? `<span class="es-pe">${d.plan ? `<span>${L.length ? `${L.length} de ${d.members.length} já ${L.length === 1 ? 'leu' : 'leram'} hoje` : 'Ninguém leu ainda hoje'}</span>` : ''}${d.openPrayers ? `<span class="es-ora">${GI.maos}${d.openPrayers} ${d.openPrayers === 1 ? 'pedido de oração' : 'pedidos de oração'}</span>` : ''}</span>` : ''}</a>`;
+  }).join('')}</div>`;
+  // no cartão da leitura: quem do grupo já leu
+  const slot = document.querySelector('.hl-grupo'), k = grupos.findIndex(g => g.id === plan?.communityId);
+  if (slot && k >= 0 && det[k]) {
+    const L = leram(grupos[k], det[k]).filter(m => m.id !== S.me.user.id);
+    if (L.length) slot.innerHTML = `${rostos(L, 26, 4)}<span>${esc(L.length < 3 ? L.map(m => firstName(m.name)).join(' e ') : `${firstName(L[0].name)}, ${firstName(L[1].name)} e mais ${L.length - 2}`)} já ${L.length === 1 ? 'leu' : 'leram'} hoje</span>`;
+  }
 }
 
 export async function viewNotifications() {
