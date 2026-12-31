@@ -113,6 +113,7 @@ public/                 site (o que o navegador baixa)
   js/core.js             estado, API, utilidades
   js/plans.js            planos (Bíblia toda, cronológico, temas) e versículo do dia
   js/reader.js           leitor, destaques, anotações, imagem do versículo
+  js/arrasto.js          arrastar para o lado muda de capítulo na Bíblia
   js/path.js             a faixa dos 66 livros (o caminho)
   js/notes.js            notas pessoais e do grupo (editor, versículos recolhidos)
   js/estudos/            estudos ilustrados (textos, cenas e telas)

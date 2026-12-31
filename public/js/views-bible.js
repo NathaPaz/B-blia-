@@ -2,6 +2,7 @@
 import { S, $view, esc, setHeader, setTab, prefs, savePrefs, getBook, bookIdx, stripTags, ICON } from './core.js';
 import { renderChapters, bindReader, fontButton } from './reader.js';
 import { mapButton, ligaMapas } from './mapa/mapa.js';
+import { ligaArrasto } from './arrasto.js';
 import { GENRES, genreOf, chaptersRead, readPerBook, ribbonHTML } from './path.js';
 
 /* ---------- busca ---------- */
@@ -101,8 +102,11 @@ export async function viewChapter(code, c, focusV) {
     <nav class="chapter-nav" aria-label="Capítulos">
       ${prev ? `<a href="#/biblia/${prev[0]}/${prev[1]}">‹ ${esc(nm(prev))}</a>` : ''}
       ${next ? `<a href="#/biblia/${next[0]}/${next[1]}">${esc(nm(next))} ›</a>` : ''}
-    </nav>`;
+    </nav>
+    <p class="dica-arrasto">Arraste para o lado para mudar de capítulo.</p>`;
   bindReader($view);
+  const destino = x => x && { href: `#/biblia/${x[0]}/${x[1]}`, nome: nm(x) };
+  ligaArrasto($view, destino(prev), destino(next));
   const here = location.hash;
   let html;
   try { html = await renderChapters([[bi, c]]); }

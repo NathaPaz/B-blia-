@@ -231,6 +231,19 @@ body:has(.sel-bar) .mapa-flutua { display: none; }
 @keyframes flash { 0%, 45% { background-color: color-mix(in srgb, var(--saffron) 35%, transparent); } }
 .reader .v.noted > sup::after { content: '✎'; margin-left: 2px; color: var(--lapis); }
 .reader-end { margin: 36px 0 8px; display: grid; gap: 10px; }
+/* arrastar para mudar de capítulo */
+main:has(> .chapter-nav) { min-height: calc(100dvh - 96px); touch-action: pan-y pinch-zoom; }
+html.ampliada main:has(> .chapter-nav) { touch-action: auto; }
+.reader.solto { transition: transform .2s ease-out, opacity .2s ease-out; }
+.reader.vem-direita { animation: vem .24s ease-out; --de: 34vw; }
+.reader.vem-esquerda { animation: vem .24s ease-out; --de: -34vw; }
+@keyframes vem { from { transform: translateX(var(--de)); opacity: 0; } }
+.vira { position: fixed; z-index: 24; top: 46%; left: 12px; padding: 11px 16px; border-radius: 99px; background: var(--surface); border: 1px solid var(--rule); color: var(--ink); font: 600 15px var(--sans); box-shadow: 0 6px 20px rgba(17, 23, 37, .18); opacity: 0; pointer-events: none; transition: background-color .12s, color .12s; }
+@media (max-width: 660px) { .bible-bar { margin-left: -20px; margin-right: -20px; padding-left: 20px; padding-right: 20px; } }
+.vira.direita { left: auto; right: 12px; }
+.vira.vai { background: var(--olive); border-color: var(--olive); color: var(--on-olive); }
+.dica-arrasto { display: none; margin: 14px 0 0; text-align: center; font-size: 14px; color: var(--muted); }
+@media (pointer: coarse) { .dica-arrasto { display: block; } }
 .chapter-nav { display: flex; justify-content: space-between; gap: 10px; margin-top: 32px; }
 .chapter-nav a { flex: 1; text-align: center; padding: 12px; border: 1px solid var(--rule); border-radius: 10px; font-weight: 500; }
 
