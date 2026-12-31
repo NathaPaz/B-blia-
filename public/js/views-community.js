@@ -214,7 +214,7 @@ export async function viewCommunity(id) {
       const scale = Math.max(1, i + 1, ...walkers.map(w => w.d));
       walkers.sort((a, b) => a.d - b.d);
       planBlock = `<section class="reading" style="margin-top:0">
-        <p class="label">${esc(planDef(c.plan.kind).title)}, ${durationLabel(c.plan.days)}</p>
+        <p class="label">${esc(planDef(c.plan.kind).title)}${planDef(c.plan.kind).study ? '' : `, ${durationLabel(c.plan.days)}`}</p>
         <ul class="passages">${info.notStarted ? `<li>Começa ${fmtLong(info.start)}</li>` : labelFor(S.books, info.days[i], true).split('; ').map(x => `<li>${esc(x)}</li>`).join('')}</ul>
         <p class="meta">Dia ${i + 1}. ${readToday} de ${c.members.length} já ${readToday === 1 ? 'leu' : 'leram'} hoje.</p>
         ${myPlan ? `<a class="btn ${myPlan.done[i] ? 'secondary' : 'primary'}" href="#/plano/${myPlan.id}/dia/${i}">${myPlan.done[i] ? 'Você já leu hoje. Reler' : 'Ler o dia ' + (i + 1)}</a>` : '<p class="muted small">Você excluiu seu plano deste grupo.</p>'}
@@ -329,7 +329,7 @@ export async function viewInvite(code) {
   catch (e) { $view.innerHTML = `<div class="empty"><p class="display">Este convite não vale mais.</p><p class="muted">Peça um código novo para quem te convidou.</p><a class="btn primary" href="#/grupos">Ver meus grupos</a></div>`; return; }
   $view.innerHTML = `<header class="me-head" style="margin-top:16px">${mark(inv.id, inv.name, 56)}<div class="grow"><p class="muted" style="margin:0">Você foi convidado para</p><h1 style="font-size:26px">${esc(inv.name)}</h1></div></header>
     ${inv.description ? `<p class="lede">${esc(inv.description)}</p>` : ''}
-    <p class="muted">${inv.member_count} ${inv.member_count === 1 ? 'pessoa' : 'pessoas'}${inv.plan_kind ? `, lendo ${esc(planDef(inv.plan_kind).title)} em ${durationLabel(inv.plan_days)}` : ''}.</p>
+    <p class="muted">${inv.member_count} ${inv.member_count === 1 ? 'pessoa' : 'pessoas'}${inv.plan_kind ? `, lendo ${esc(planDef(inv.plan_kind).title)}${planDef(inv.plan_kind).study ? '' : ` em ${durationLabel(inv.plan_days)}`}` : ''}.</p>
     <button class="btn primary" id="join" style="margin-top:12px">Entrar no grupo</button>`;
   document.getElementById('join').onclick = async () => {
     try { const r = await api('POST', '/communities/join', { code }); await reloadMe(); toast('Você entrou no grupo'); location.replace(`#/comunidade/${r.id}`); } catch (e) { fail(e); }

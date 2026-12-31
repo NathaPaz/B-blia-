@@ -30,7 +30,7 @@ function planDays(kind, days) {
   if (!planCache.has(k)) { if (planCache.size > 40) planCache.clear(); planCache.set(k, buildPlan(books, kind, days)); }
   return planCache.get(k);
 }
-const planName = p => p.name || (planDef(p.kind).topic ? planDef(p.kind).title : `${planDef(p.kind).title} em ${durationLabel(p.days)}`);
+const planName = p => p.name || (planDef(p.kind).topic || planDef(p.kind).study ? planDef(p.kind).title : `${planDef(p.kind).title} em ${durationLabel(p.days)}`);
 
 let votdCache = { day: null, text: null };
 async function votdText(env, day) {

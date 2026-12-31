@@ -96,6 +96,32 @@ export const TOPICS = [
 ];
 CATALOG.push(...TOPICS);
 
+// Estudos: planos com texto, ilustração e reflexão próprios (o conteúdo fica em js/estudos/)
+// SINAIS: cada item é a passagem do dia, na ordem das partes do estudo.
+const SINAIS = [
+  'JHN 2:1-11', 'LUK 5:1-11', 'MAT 14:13-21', 'MAT 15:29-39', 'MAT 17:24-27',
+  'MAT 8:14-17', 'JHN 5:1-15', 'MRK 2:1-12', 'MAT 12:9-14', 'LUK 13:10-17', 'LUK 14:1-6',
+  'MAT 8:1-4', 'MRK 5:24-34', 'MRK 7:31-37', 'LUK 17:11-19',
+  'MAT 9:27-31', 'MRK 8:22-26', 'JHN 9:1-11', 'MRK 10:46-52',
+  'MRK 1:21-28', 'MAT 12:22-29', 'MAT 9:32-34', 'MRK 5:1-20', 'MRK 9:14-29',
+  'JHN 4:46-54', 'MAT 8:5-13', 'MAT 15:21-28',
+  'MAT 8:23-27', 'MAT 14:22-33',
+  'LUK 7:11-17', 'MRK 5:21-24; MRK 5:35-43', 'JHN 11:17-44',
+  'MRK 11:12-14; MRK 11:20-25', 'LUK 22:47-53', 'JHN 21:1-14'];
+// UM ANO: três trilhas. O Antigo Testamento segue a história; cada estação do ano abre com um Evangelho;
+// e todo dia tem um trecho de oração ou sabedoria.
+const seqOf = (b, list) => list.flatMap(x => { const [f, t] = x.split('-'); return range(b, f, t || f); });
+const ANO = [
+  b => seqOf(b, ['GEN-RUT', '1SA-2KI', 'ISA', 'JER-LAM', 'HOS-ZEP', 'EZK', 'DAN', '1CH-2CH', 'EZR', 'HAG-ZEC', 'EST', 'NEH', 'MAL', 'JOB']),
+  b => seqOf(b, ['LUK', 'ACT', 'JAS', 'GAL', 'MRK', '1PE-2PE', 'ROM', '1CO-2CO', 'MAT', 'HEB', 'EPH-COL', '1TH-PHM', 'JHN', '1JN-JUD', 'REV']),
+  b => seqOf(b, ['PSA', 'PRO', 'ECC', 'SNG']),
+];
+export const STUDIES = [
+  { id: 'e-sinais', group: 'Estudos', study: true, title: 'Os sinais de Jesus', color: 'var(--g-ev)', desc: '35 milagres em 35 dias, cada um com uma cena para tocar, o contexto da época e um passo para o dia', durations: [35], def: 35, fixed: SINAIS },
+  { id: 'e-ano', group: 'Estudos', study: true, title: 'Um ano na Palavra', color: 'var(--g-lei)', desc: 'A Bíblia toda em 365 dias, com uma reflexão curta por dia e um tema por semana', durations: [365], def: 365, tracks: ANO },
+];
+CATALOG.push(...STUDIES);
+
 // "MAT 6:25-34" | "PSA 23" | "PSA 127-128" | "1JN 1:5-2:2" -> unidades
 export function parseRef(books, ref) {
   const out = [];

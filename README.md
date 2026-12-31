@@ -47,6 +47,16 @@ A barra de navegação tem **Hoje · Bíblia · Ler · Grupos · Eu**. O botão 
 - Cores: fundo linho `#F5F6F1`, texto em tinta `#1D2433`, ações em oliva `#5D6B2E`, links em lápis-lazúli `#2C4A86` e açafrão `#D99A1E` para a perseverança e as marcações. O modo Noite usa azul-noite.
 - Fontes: **Literata** no texto e nos títulos, **IBM Plex Sans** nos botões e menus. As duas ficam dentro do app, em `public/fonts` (licença SIL OFL), e funcionam sem internet.
 
+## Estudos ilustrados
+
+Ficam em **Planos → Estudos ilustrados** e também podem ser o plano de um grupo. Textos, divisão das leituras e desenhos foram feitos para este app.
+
+- **Os sinais de Jesus:** 35 milagres em 35 dias, em nove partes. Cada dia tem uma cena que muda ao toque (antes e depois do milagre), o cenário da época, a passagem, três pontos para reparar, um passo para o dia, uma pergunta que abre uma nota e uma oração.
+- **Um ano na Palavra:** a Bíblia toda em 365 dias (de 6 a 16 minutos), com uma reflexão por dia, 52 semanas com tema e ilustração e uma pergunta no fim de cada semana. Traz também o quadro **Conheça a sua Bíblia**.
+- Os dois têm compromisso para assinar (fica só no aparelho) e certificado em imagem no fim.
+
+Para editar: os textos ficam em `public/js/estudos/sinais.js` e `ano.js`, os desenhos em `cenas.js` e as telas em `estudo.js`. As leituras de cada dia ficam em `public/js/plans.js` (`SINAIS` e `ANO`). Não mude a ordem das leituras depois de publicado: o progresso das pessoas é guardado pelo número do dia.
+
 ## Notificações no celular
 
 O app chama a pessoa todos os dias, mesmo fechado. Ela liga as notificações pelo cartão **Deixe o app chamar você para a leitura** (na tela Hoje) ou em **Eu → Ajustes → Notificações no celular**.
@@ -96,6 +106,7 @@ public/                 site (o que o navegador baixa)
   js/reader.js           leitor, destaques, anotações, imagem do versículo
   js/path.js             a faixa dos 66 livros (o caminho)
   js/notes.js            notas pessoais e do grupo (editor, versículos recolhidos)
+  js/estudos/            estudos ilustrados (textos, cenas e telas)
   js/push.js             ativar as notificações neste aparelho
   js/views-*.js          telas (Hoje, Planos, Bíblia, Grupos, Eu)
   fonts/                 Literata e IBM Plex Sans (SIL OFL)

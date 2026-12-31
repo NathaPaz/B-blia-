@@ -7,6 +7,7 @@ import {
 } from './core.js';
 import { imageSheet, shareToCommunity, noteSheet } from './reader.js';
 import { ribbonHTML, legendHTML, chaptersRead } from './path.js';
+import { isStudy, studyThumb, studyTitle } from './estudos/estudo.js';
 import { pushState, enablePush, setBadge } from './push.js';
 
 export async function loadStats() {
@@ -68,6 +69,7 @@ export async function viewToday() {
     readingBlock = `<section class="reading" aria-label="Leitura do dia">
       <div class="reading-plan"><p class="label">${esc(planName(plan))}</p><a href="#/planos">Trocar</a></div>
       <p class="meta">${status}</p>
+      ${isStudy(plan.kind) ? `<a class="hoje-estudo" href="#/plano/${plan.id}/dia/${show}">${studyThumb(plan.kind, show, !!plan.done[show])}<b>${esc(studyTitle(plan.kind, show))}</b></a>` : ''}
       <ul class="passages">${labelFor(S.books, units, true).split('; ').map(p => `<li>${esc(p)}</li>`).join('')}</ul>
       <p class="meta">Dia ${show + 1} de ${info.days.length}, cerca de ${minutes(wordsOf(units))} minutos.</p>
       <a class="btn primary" href="#/plano/${plan.id}/dia/${show}">${info.finished ? 'Reler' : 'Ler agora'}</a>

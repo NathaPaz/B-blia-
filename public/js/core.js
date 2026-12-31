@@ -207,7 +207,7 @@ export function planDays(plan) {
 export const WPM = 180;
 export const minutes = words => Math.max(1, Math.round(words / WPM));
 export const wordsOf = units => units.reduce((a, u) => a + unitWords(S.books, u), 0);
-export const planName = plan => plan.name || (planDef(plan.kind).topic ? planDef(plan.kind).title : `${planDef(plan.kind).title} em ${durationLabel(plan.days)}`);
+export const planName = plan => plan.name || (planDef(plan.kind).topic || planDef(plan.kind).study ? planDef(plan.kind).title : `${planDef(plan.kind).title} em ${durationLabel(plan.days)}`);
 export function planInfo(plan) {
   const days = planDays(plan);
   const start = fromISO(plan.start);
