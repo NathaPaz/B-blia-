@@ -1,4 +1,5 @@
 // Leitor: texto bíblico, seleção de versículos, destaques, anotações, compartilhamento e imagem.
+import { memoriza } from './memoria.js';
 import { titulosDe } from './biblia/titulos.js';
 import {
   S, api, fail, toast, esc, sheet, ask, persist, getBook, bookIdx, verseText, verseRef, highlightOf, notesFor,
@@ -91,7 +92,7 @@ function showBar() {
       <button data-act="image">${ICON.image}<span>Imagem</span></button>
       <button data-act="copy">${ICON.copy}<span>Copiar</span></button>
     </div>
-    <div class="sel-mais">${conversas.length ? `<button data-act="falas" class="tem">${conversas.length} ${conversas.length === 1 ? 'conversa' : 'conversas'} do grupo</button>` : ''}<button data-act="liga">Textos ligados</button>${temVoz() ? '<button data-act="ouve">Ouvir daqui</button>' : ''}</div>
+    <div class="sel-mais">${conversas.length ? `<button data-act="falas" class="tem">${conversas.length} ${conversas.length === 1 ? 'conversa' : 'conversas'} do grupo</button>` : ''}<button data-act="liga">Textos ligados</button><button data-act="decor">Memorizar</button>${temVoz() ? '<button data-act="ouve">Ouvir daqui</button>' : ''}</div>
     ${notes.length ? `<div class="sel-notes">${notes.map(n => `<button data-note="${n.id}">✎ ${esc(n.text.slice(0, 80))}${n.text.length > 80 ? '…' : ''}</button>`).join('')}</div>` : ''}`;
   bar.onclick = async e => {
     const { book, chapter } = sel;
@@ -116,6 +117,7 @@ function showBar() {
     if (n) { const note = S.me.notes.find(x => x.id === n.dataset.note); clearSelection(); return noteSheet(note.book, note.chapter, note.verse, note.verse_to, note); }
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (!act) return;
+    if (act === 'decor') { clearSelection(); return memoriza(book, chapter, verses); }
     if (act === 'liga') { clearSelection(); return ligacoesSheet(book, chapter, verses); }
     if (act === 'falas') { clearSelection(); return falasSheet(conversas, verseRef(book, chapter, verses)); }
     if (act === 'ouve') { const el = document.getElementById(`v-${book}-${chapter}-${verses[0]}`); clearSelection(); return ouve(el.closest('.reader'), { de: el }); }

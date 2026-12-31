@@ -8,6 +8,9 @@ import {
 import { imageSheet, shareToCommunity, noteSheet } from './reader.js';
 import { ribbonHTML, legendHTML, chaptersRead, planCover, genreOf } from './path.js';
 import { assuntos } from './biblia/titulos.js';
+import { paraHoje, memoriza } from './memoria.js';
+import { cartaoAno } from './ano.js';
+import { novoCodigoSheet } from './conta.js';
 import { ceuHTML } from './inicio/ceu.js';
 import { ligacoesSheet } from './leitura/leitura.js';
 import { GI, rostos, firstName } from './grupo/mural.js';
@@ -113,6 +116,9 @@ function juntaMarcas(vs) { // versículos vizinhos marcados juntos viram um só
 }
 const quando = ms => { const d = Math.round((Date.now() - ms) / 86400000); return d < 14 ? `há ${d} dias` : d < 60 ? `há ${Math.round(d / 7)} semanas` : d < 365 ? `há ${Math.round(d / 30)} meses` : `há ${d < 550 ? 'um ano' : 'mais de um ano'}`; };
 
+const memoriaCard = () => { const n = paraHoje().length; return n ? `<a class="linha-mem" href="#/memorizar"><span class="grow">${n === 1 ? 'Um versículo' : `${n} versículos`} para relembrar hoje</span><b>Treinar</b></a>` : ''; };
+// quem criou a conta antes dos códigos: sem ele, esquecer a senha é perder a conta
+const codigoCard = () => (S.me.user.recovery === false && (!prefs.codigoDepois || Date.now() - prefs.codigoDepois > 7 * 86400000) ? `<section class="cartao-cod"><p><b>Se você esquecer a senha, como volta?</b> Crie um código e guarde. Leva um minuto.</p><div class="row"><button class="btn secondary" id="codDepois">Depois</button><button class="btn primary" id="codJa">Criar código</button></div></section>` : '');
 export async function viewToday() {
   setHeader(null); setTab('home');
   const u = S.me.user;
@@ -131,7 +137,8 @@ export async function viewToday() {
       <div class="abre-t"><div><p>${day.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}</p><h1>${greeting()}, ${esc(u.name.split(' ')[0])}</h1></div>
         <a class="bell" href="#/notificacoes" aria-label="${S.unread ? `Notificações, ${S.unread} novas` : 'Notificações'}">${ICON.bell}${S.unread ? `<i class="badge-n">${S.unread > 9 ? '9+' : S.unread}</i>` : ''}</a></div></header>
     ${plan ? leituraHTML(plan) : comecoHTML()}
-    ${weekHTML()}
+    ${codigoCard()}${cartaoAno()}
+    ${memoriaCard()}${weekHTML()}
     ${pushCardHTML()}
     <section class="palavra-dia" aria-label="Versículo do dia">
       <p class="pd-t">Versículo do dia</p>
@@ -149,6 +156,7 @@ export async function viewToday() {
     </section>`;
 
   bindPushCard();
+  const cj = document.getElementById('codJa'); if (cj) { cj.onclick = novoCodigoSheet; document.getElementById('codDepois').onclick = () => { prefs.codigoDepois = Date.now(); savePrefs(); viewToday(); }; }
   if (info && !info.finished) assuntos(info.days[info.next]).then(l => { const e = $view.querySelector('.hl-temas'); if (e && l.length) { e.textContent = l.slice(0, 3).join(', '); e.hidden = false; } });
   if (lem) verseText(lem.b, lem.c, lem.v).then(t => { const e = document.getElementById('lemText'); if (e) e.textContent = t; }).catch(() => {});
   espiaGrupos(plan);
@@ -171,11 +179,13 @@ export async function viewToday() {
     const d = sheet(`<p class="sheet-title">${esc(ref2)}</p><div class="menu">
       <a href="#/biblia/${code}/${c}/${verses[0]}" data-close>${ICON.plan}Ler o capítulo inteiro</a>
       <button data-m="liga">${ICON.search}Ver textos ligados</button>
+      <button data-m="decor">${ICON.bolt}Memorizar</button>
       <button data-m="hl">${ICON.pen}Marcar na minha Bíblia</button>
       <button data-m="note">${ICON.note}Escrever no diário</button>
       <button data-m="copy">${ICON.copy}Copiar o texto</button></div>`);
     d.addEventListener('click', async e => {
       const m = e.target.closest('[data-m]')?.dataset.m; if (!m) return; d.close();
+      if (m === 'decor') return memoriza(code, c, verses);
       if (m === 'liga') return ligacoesSheet(code, c, verses);
       if (m === 'note') return noteSheet(code, c, verses[0], verses[verses.length - 1], null);
       if (m === 'copy') { try { await navigator.clipboard.writeText(`“${text}” — ${ref2} (BLIVRE)`); toast('Texto copiado'); } catch { toast('Não foi possível copiar'); } return; }
@@ -229,6 +239,10 @@ export async function viewNotifications() {
     : n.type === 'post' ? `publicou em <b>${esc(n.community_name || '')}</b>: “${esc(n.text || '')}”`
     : n.type === 'gcomment' ? `comentou no mural de <b>${esc(n.community_name || '')}</b>: “${esc(n.text || '')}”`
     : n.type === 'doc' ? `${(n.text || '').startsWith('criou|') ? 'criou' : 'editou'} a nota <b>${esc((n.text || '').replace(/^(criou|editou)\|/, ''))}</b> em ${esc(n.community_name || '')}`
+    : n.type === 'handover' ? `quer passar para você a liderança de <b>${esc(n.community_name || '')}</b>. Toque para responder`
+    : n.type === 'handno' ? `não pode assumir a liderança de <b>${esc(n.community_name || '')}</b> agora`
+    : n.type === 'leader' ? `agora lidera <b>${esc(n.community_name || '')}</b>`
+    : n.type === 'meeting' ? `marcou um encontro em <b>${esc(n.community_name || '')}</b>: ${esc(n.text || '')}. Você vai?`
     : n.type === 'read' ? `já fez a leitura (${esc(n.text || '')}) em <b>${esc(n.community_name || '')}</b>. E você?`
     : `entrou no grupo <b>${esc(n.community_name || '')}</b>`;
   const href = n => n.type === 'doc' && n.post_id ? `#/nota/${n.post_id}` : n.community_id ? `#/comunidade/${n.community_id}` : '#/';

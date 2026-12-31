@@ -8,7 +8,10 @@ CREATE TABLE IF NOT EXISTS users (
   name        TEXT NOT NULL,
   picture     TEXT,
   password_hash TEXT,                   -- pbkdf2$iterações$sal$hash
-  created_at  INTEGER NOT NULL
+  created_at  INTEGER NOT NULL,
+  recovery_hash   TEXT,                 -- resumo do código de recuperação (vale uma vez)
+  consent_at      INTEGER,              -- quando aceitou a política de privacidade
+  consent_version TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email);
 
@@ -198,3 +201,25 @@ CREATE TABLE IF NOT EXISTS user_settings ( user_id TEXT PRIMARY KEY, tz TEXT NOT
 CREATE TABLE IF NOT EXISTS push_queue ( id TEXT PRIMARY KEY, user_id TEXT NOT NULL, tag TEXT, payload TEXT NOT NULL, created_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0 );
 CREATE INDEX IF NOT EXISTS idx_push_queue_time ON push_queue(created_at);
 CREATE TABLE IF NOT EXISTS push_log ( user_id TEXT NOT NULL, kind TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (user_id, kind, day) );
+
+-- Passar a liderança do grupo: vale quando a pessoa aceita
+CREATE TABLE IF NOT EXISTS handovers (
+  community_id TEXT PRIMARY KEY, to_id TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+
+-- Encontros do grupo: steps é o roteiro em JSON [{t, min, ref, text}]
+CREATE TABLE IF NOT EXISTS meetings (
+  id TEXT PRIMARY KEY, community_id TEXT NOT NULL, day TEXT NOT NULL, time TEXT NOT NULL DEFAULT '', place TEXT NOT NULL DEFAULT '',
+  theme TEXT NOT NULL DEFAULT '', steps TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_meetings ON meetings(community_id, day);
+-- going: 1 vou, 0 não vou. present: marcado por quem lidera (só ele vê)
+CREATE TABLE IF NOT EXISTS rsvps (
+  meeting_id TEXT NOT NULL, user_id TEXT NOT NULL, going INTEGER, present INTEGER, PRIMARY KEY (meeting_id, user_id)
+);
+
+-- Versículos para memorizar: box é a etapa (0 a 6) e due o dia de relembrar
+CREATE TABLE IF NOT EXISTS memory (
+  user_id TEXT NOT NULL, book TEXT NOT NULL, chapter INTEGER NOT NULL, verse INTEGER NOT NULL, verse_to INTEGER NOT NULL,
+  box INTEGER NOT NULL DEFAULT 0, due TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (user_id, book, chapter, verse, verse_to)
+);

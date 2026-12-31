@@ -24,6 +24,11 @@ A barra de navegação tem **Hoje · Bíblia · Ler · Grupos · Eu**. O botão 
 
   No leitor, o capítulo abre com o número grande, como numa Bíblia impressa. Você toca em um ou vários versículos para marcar em 6 cores (como um marca-texto), anotar, enviar ao grupo, criar uma imagem ou copiar.
   **Painel de leitura:** fundo (Linho, Sépia, Noite, Preto ou automático), tamanho, espaço entre linhas, letra, números e um versículo por linha, com amostra na hora; tempo que falta; ponto onde parou; **Ouvir**, com a voz do próprio aparelho; conversas do grupo marcadas no versículo; e **Textos ligados**, com outras passagens sobre o mesmo assunto.
+- **Conta:** ao criar a conta, a pessoa aceita a política de privacidade e recebe um código de 12 letras e números para recuperar a senha (vale uma vez; o banco guarda só o resumo). Em **Eu → Ajustes → Meus dados** ela vê, baixa e exclui tudo. Se a política mudar de forma importante, troque `CONSENT` em `src/api.js` e todos aceitam de novo.
+- **Encontros do grupo:** quem lidera marca a data e monta o roteiro; o grupo responde “Vou” ou “Não vou”. **Conduzir** mostra uma parte por tela, com o texto bíblico, sem deixar a tela apagar. A presença só aparece para quem lidera.
+- **Passar a liderança:** no menu do grupo. Vale quando a outra pessoa aceita. Os pedidos de oração reservados antigos não passam para a nova liderança.
+- **Memorizar:** ler, completar as palavras que somem e dizer de cor. O versículo volta em 1, 3, 7, 14, 30 e 60 dias, até 5 por dia.
+- **Seu ano na Palavra:** aparece no Hoje de 10 de dezembro a 31 de janeiro (endereço `#/ano` no resto do ano).
 - **Sem internet:** a leitura marcada fica guardada no aparelho e segue para o servidor quando a conexão volta.
 - **Planos:**
   - **12 temas em 7 dias**: Ansiedade, Amor, Cura, Esperança, Medo, Raiva, Tristeza, Perdão, Gratidão, Família, Fé e Sabedoria;
@@ -48,7 +53,7 @@ A barra de navegação tem **Hoje · Bíblia · Ler · Grupos · Eu**. O botão 
   - **Ajustes**: aparência Dia, Noite ou Automático, letra, notificações no celular, uso offline e conta.
 - **Login com e-mail e senha.** A senha é guardada criptografada (PBKDF2-SHA256), e o login fica bloqueado por 15 minutos depois de 8 tentativas erradas. Em Ajustes você troca o nome e a senha; trocar a senha desconecta os outros aparelhos.
 - **Notificações no celular** (veja a seção abaixo): lembrete da leitura, versículo do dia, insistência à noite e tudo o que acontece nos grupos.
-- **Ainda não tem "esqueci a senha".** Para recuperar a senha por e-mail, é preciso ligar um serviço de envio de e-mails (como o Resend).
+- **Esqueci a senha:** a pessoa usa o código que guardou ao criar a conta. Quem perdeu a senha e o código não tem como voltar: ninguém, nem o líder, troca a senha de outra pessoa.
 
 **Identidade visual**
 - Cores: fundo linho `#F5F6F1`, texto em tinta `#1D2433`, ações em oliva `#5D6B2E`, links em lápis-lazúli `#2C4A86` e açafrão `#D99A1E` para a perseverança e as marcações. O modo Noite usa azul-noite.
@@ -124,6 +129,9 @@ public/                 site (o que o navegador baixa)
   js/path.js             a faixa dos 66 livros (o caminho)
   js/inicio/             o céu da tela inicial
   js/biblia/             busca, estante, títulos dos trechos e apresentação dos livros
+  js/conta.js            entrada, código de recuperação, consentimento e meus dados
+  js/memoria.js          memorizar versículos
+  js/ano.js              seu ano na Palavra
   js/grupo/              mural, oração, notas do grupo e perguntas do dia
   js/leitura/            painel do texto, ouvir, progresso, conversas no versículo e fim do dia
   data/ref/              ligações entre versículos: OpenBible.info (CC BY 4.0), as 8 mais votadas de cada versículo

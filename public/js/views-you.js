@@ -3,18 +3,23 @@ import { fundosHTML, mudaFundo } from './leitura/texto.js';
 import { pushState, pushHelp, enablePush, disablePush, forgetDevice } from './push.js';
 import {
   S, $view, api, fail, toast, esc, ask, sheet, setHeader, setTab, avatar, timeAgo, prefs, savePrefs, applyTheme, ICON, HL, HL_NAMES,
-  planInfo, planName, planDef, planDays, labelFor, verseText, verseRef, getBook, clearSnapshot, persist,
+  bookIdx, planInfo, planName, planDef, planDays, labelFor, verseText, verseRef, getBook, clearSnapshot, persist,
   toISO, todayDate, addDays, pad, download, activePlan,
 } from './core.js';
+import { simbolo } from './estudos/cenas.js';
+import { norm } from './biblia/busca.js';
+import { paraHoje } from './memoria.js';
+import { novoCodigoSheet } from './conta.js';
 import { loadStats } from './views-home.js';
 import { noteSheet, imageSheet, shareToCommunity } from './reader.js';
 import { chaptersRead } from './path.js';
 import { notesPage } from './notes.js';
 
+const ENGRENAGEM = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>';
 function head(tab) {
   const u = S.me.user;
   const st = S.stats || {};
-  return `<header class="me-head">${avatar(u.name, u.picture, 64)}<div class="grow"><h1>${esc(u.name)}</h1></div></header>
+  return `<header class="me-head">${avatar(u.name, u.picture, 64)}<div class="grow"><h1>${esc(u.name)}</h1></div><a class="tool-btn" href="#/eu/ajustes" aria-label="Ajustes">${ENGRENAGEM}</a></header>
     <div class="facts">
       <div><b>${st.streak ?? 0}</b><span>dias seguidos</span></div>
       <div><b>${st.daysThisYear ?? 0}</b><span>dias em ${new Date().getFullYear()}</span></div>
@@ -24,7 +29,6 @@ function head(tab) {
       <a role="tab" href="#/eu" aria-selected="${tab === 'diario'}">Diário</a>
       <a role="tab" href="#/eu/notas" aria-selected="${tab === 'notas'}">Notas</a>
       <a role="tab" href="#/eu/marcos" aria-selected="${tab === 'marcos'}">Marcos</a>
-      <a role="tab" href="#/eu/ajustes" aria-selected="${tab === 'ajustes'}">Ajustes</a>
     </div>`;
 }
 
@@ -52,22 +56,22 @@ export function medals() {
   const finished = plans.filter(x => x.i.finished);
   const M = (emoji, title, desc, ok, color) => ({ emoji, title, desc, ok: !!ok, color });
   return [
-    M('📖', 'Primeiro passo', 'Leu o primeiro dia de um plano', daysRead >= 1, 'var(--g-lei)'),
-    M('🕯️', 'Uma semana', '7 dias seguidos', st.bestStreak >= 7, 'var(--g-ev)'),
-    M('🌿', 'Um mês', '30 dias seguidos', st.bestStreak >= 30, 'var(--g-lei)'),
-    M('🏔️', 'Cem dias', '100 dias seguidos', st.bestStreak >= 100, 'var(--g-prof)'),
-    M('✓', 'Plano completo', 'Terminou um plano', finished.length, 'var(--g-cart)'),
-    M('🧭', 'Um tema', 'Terminou um plano por tema', finished.some(x => planDef(x.p.kind).topic), 'var(--g-at)'),
-    M('✨', 'Testemunha', 'Terminou “Os sinais de Jesus”', finished.some(x => x.p.kind === 'e-sinais'), 'var(--g-ev)'),
-    M('📜', 'De Gênesis a Apocalipse', 'Leu a Bíblia inteira num plano', finished.some(x => ['canon', 'chrono', 'ot-nt', 'balanced', 'e-ano'].includes(x.p.kind)), 'var(--g-ap)'),
-    M('📚', 'Cinquenta leituras', '50 dias de plano lidos', daysRead >= 50, 'var(--g-hist)'),
-    M('🖍️', 'Marca-texto', 'Marcou o primeiro versículo', S.me.verses.length >= 1, 'var(--g-ev)'),
-    M('🎨', 'Bíblia colorida', '50 versículos marcados', S.me.verses.length >= 50, 'var(--g-poe)'),
-    M('✍️', 'Primeira anotação', 'Escreveu no diário', S.me.notes.length >= 1, 'var(--g-hist)'),
-    M('📔', 'Diário em dia', '10 anotações', S.me.notes.length >= 10, 'var(--g-ap)'),
-    M('🤝', 'Em grupo', 'Entrou num grupo', st.communities >= 1, 'var(--g-prof)'),
-    M('🌱', 'Semeador', 'Enviou um versículo a um grupo', st.sharedVerses >= 1, 'var(--g-lei)'),
-    M('💌', 'Encorajador', 'Encorajou alguém', st.encouragements >= 1, 'var(--g-poe)'),
+    M('livro', 'Primeiro passo', 'Leu o primeiro dia de um plano', daysRead >= 1, 'var(--g-lei)'),
+    M('lampada', 'Uma semana', '7 dias seguidos', st.bestStreak >= 7, 'var(--g-ev)'),
+    M('ramo', 'Um mês', '30 dias seguidos', st.bestStreak >= 30, 'var(--g-lei)'),
+    M('monte', 'Cem dias', '100 dias seguidos', st.bestStreak >= 100, 'var(--g-prof)'),
+    M('coroa', 'Plano completo', 'Terminou um plano', finished.length, 'var(--g-cart)'),
+    M('caminho', 'Um tema', 'Terminou um plano por tema', finished.some(x => planDef(x.p.kind).topic), 'var(--g-at)'),
+    M('cruz', 'Testemunha', 'Terminou “Os sinais de Jesus”', finished.some(x => x.p.kind === 'e-sinais'), 'var(--g-ev)'),
+    M('pergaminho', 'De Gênesis a Apocalipse', 'Leu a Bíblia inteira num plano', finished.some(x => ['canon', 'chrono', 'ot-nt', 'balanced', 'e-ano'].includes(x.p.kind)), 'var(--g-ap)'),
+    M('torre', 'Cinquenta leituras', '50 dias de plano lidos', daysRead >= 50, 'var(--g-hist)'),
+    M('semente', 'Marca-texto', 'Marcou o primeiro versículo', S.me.verses.length >= 1, 'var(--g-ev)'),
+    M('tunica', 'Bíblia colorida', '50 versículos marcados', S.me.verses.length >= 50, 'var(--g-poe)'),
+    M('tabuas', 'Primeira anotação', 'Escreveu no diário', S.me.notes.length >= 1, 'var(--g-hist)'),
+    M('casa', 'Diário em dia', '10 anotações', S.me.notes.length >= 10, 'var(--g-ap)'),
+    M('pao', 'Em grupo', 'Entrou num grupo', st.communities >= 1, 'var(--g-prof)'),
+    M('trigo', 'Semeador', 'Enviou um versículo a um grupo', st.sharedVerses >= 1, 'var(--g-lei)'),
+    M('coracao', 'Encorajador', 'Encorajou alguém', st.encouragements >= 1, 'var(--g-poe)'),
   ];
 }
 export async function viewMilestones() {
@@ -76,11 +80,12 @@ export async function viewMilestones() {
   const ms = medals();
   $view.innerHTML = `${head('marcos')}
     <p class="muted" style="margin:0 0 18px">${ms.filter(m => m.ok).length} de ${ms.length} marcos alcançados no caminho.</p>
-    <div class="milestones">${ms.map(m => `<div class="ms ${m.ok ? '' : 'locked'}" style="--mc:${m.color}"><span class="seal">${m.emoji}</span><b>${esc(m.title)}</b><span>${esc(m.desc)}</span></div>`).join('')}</div>`;
+    <div class="milestones">${ms.map(m => `<div class="ms ${m.ok ? '' : 'locked'}" style="--mc:${m.color}"><span class="seal">${simbolo(m.emoji)}</span><b>${esc(m.title)}</b><span>${esc(m.desc)}</span></div>`).join('')}</div>`;
 }
 
 /* ---------- diário ---------- */
-let filter = 'tudo', colorFilter = '';
+let filter = 'tudo', colorFilter = '', livro = '', busca = '', quantos = 30;
+const refaz = async () => { const y = scrollY; await viewYou(); scrollTo(0, y); };
 export async function viewYou() {
   setHeader(null); setTab('you');
   if (!S.stats) await loadStats();
@@ -96,17 +101,35 @@ export async function viewYou() {
   for (const n of S.me.notes) items.push({ type: 'note', t: n.updated_at, n });
   for (const p of S.me.plans) for (const [d, ts] of Object.entries(p.done)) if (ts > 1) items.push({ type: 'plan', t: ts, p, d: +d });
   items.sort((a, b) => b.t - a.t);
-  const shown = items.filter(x => (filter === 'tudo' || (filter === 'marcas' && x.type === 'hl') || (filter === 'notas' && x.type === 'note') || (filter === 'leituras' && x.type === 'plan'))
-    && (!colorFilter || (x.type === 'hl' && x.color === colorFilter))).slice(0, 50);
+  const cod = x => (x.type === 'hl' ? x.book : x.type === 'note' ? x.n.book : null), usados = [...new Set(items.map(cod).filter(Boolean))].sort((a, b) => bookIdx(a) - bookIdx(b));
+  if (livro && !usados.includes(livro)) livro = '';
+  let todos = items.filter(x => (filter === 'tudo' || (filter === 'marcas' && x.type === 'hl') || (filter === 'notas' && x.type === 'note') || (filter === 'leituras' && x.type === 'plan'))
+    && (!colorFilter || (x.type === 'hl' && x.color === colorFilter)));
+  if (livro) todos = todos.filter(x => cod(x) === livro);
+  if (busca) { // procura na anotação, no versículo e na referência
+    const q = norm(busca), ok = await Promise.all(todos.map(async x => {
+      if (x.type === 'plan') return norm(`${planName(x.p)} ${labelFor(S.books, planDays(x.p)[x.d] || [], true)}`).includes(q);
+      const b = cod(x), c = x.type === 'hl' ? x.chapter : x.n.chapter, v = x.type === 'hl' ? x.vs : [x.n.verse];
+      return norm(`${verseRef(b, c, v)} ${x.n?.text || ''} ${await verseText(b, c, v).catch(() => '')}`).includes(q);
+    }));
+    todos = todos.filter((_, i) => ok[i]);
+    if (!/^#\/eu\/?$/.test(location.hash)) return;
+  }
+  const shown = todos.slice(0, quantos);
   $view.innerHTML = `${head('diario')}
+    <a class="linha-mem" href="#/memorizar"><span class="grow">Memorizar versículos</span><b>${paraHoje().length ? `${paraHoje().length} para hoje` : (S.me.memory || []).length || 'Começar'}</b></a>
     ${yearHTML()}
+    ${items.length > 5 ? `<form class="search busca" id="dBusca" role="search" style="margin-top:20px"><span>${ICON.search}</span><input id="dq" type="search" value="${esc(busca)}" placeholder="Procurar no diário" enterkeyhint="search" aria-label="Procurar no diário"></form>` : ''}
     <div class="chips" style="margin-top:22px">
       ${[['tudo', 'Tudo'], ['marcas', 'Marcações'], ['notas', 'Anotações'], ['leituras', 'Leituras']].map(([k, l]) => `<button class="chip ${filter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}
     </div>
     ${filter === 'marcas' ? `<div class="chips"><button class="chip ${colorFilter ? '' : 'on'}" data-c="">Todas as cores</button>${Object.entries(HL).map(([k, c]) => `<button class="chip ${colorFilter === k ? 'on' : ''}" data-c="${k}"><i class="dotc" style="background:${c}"></i>${HL_NAMES[k]}</button>`).join('')}</div>` : ''}
-    <div id="journal">${shown.length ? '<p class="loading">Carregando…</p>' : `<div class="empty"><p class="display">${filter === 'tudo' ? 'Seu diário começa na leitura.' : 'Nada aqui ainda.'}</p><p class="muted">Toque nos versículos para marcar ou anotar. Cada dia de plano lido também entra aqui.</p></div>`}</div>`;
-  $view.querySelectorAll('[data-f]').forEach(b => (b.onclick = () => { filter = b.dataset.f; colorFilter = ''; viewYou(); }));
-  $view.querySelectorAll('[data-c]').forEach(b => (b.onclick = () => { colorFilter = b.dataset.c; viewYou(); }));
+    ${usados.length > 1 ? `<label class="res-livros" style="display:block;margin-top:10px"><span class="sr">Filtrar por livro</span><select id="dLivro"><option value="">Todos os livros</option>${usados.map(b => `<option value="${b}"${b === livro ? ' selected' : ''}>${esc(S.books[bookIdx(b)].name)}</option>`).join('')}</select></label>` : ''}
+    <div id="journal">${shown.length ? '<p class="loading">Carregando…</p>' : `<div class="empty"><p class="display">${busca ? 'Nada com isso no diário.' : filter === 'tudo' ? 'Seu diário começa na leitura.' : 'Nada aqui ainda.'}</p><p class="muted">Toque nos versículos para marcar ou anotar. Cada dia de plano lido também entra aqui.</p></div>`}</div>`;
+  $view.querySelectorAll('[data-f]').forEach(b => (b.onclick = () => { filter = b.dataset.f; colorFilter = ''; quantos = 30; refaz(); }));
+  const df = document.getElementById('dBusca'); if (df) { df.onsubmit = e => { e.preventDefault(); busca = document.getElementById('dq').value.trim(); quantos = 30; refaz(); }; document.getElementById('dq').oninput = e => { if (!e.target.value && busca) { busca = ''; refaz(); } }; }
+  const dl = document.getElementById('dLivro'); if (dl) dl.onchange = () => { livro = dl.value; quantos = 30; refaz(); };
+  $view.querySelectorAll('[data-c]').forEach(b => (b.onclick = () => { colorFilter = b.dataset.c; refaz(); }));
   if (!shown.length) return;
   const vs = n => { const r = []; for (let v = n.verse; v <= (n.verse_to || n.verse); v++) r.push(v); return r; };
   const texts = await Promise.all(shown.map(x => x.type === 'hl' ? verseText(x.book, x.chapter, x.vs.slice().sort((a, b) => a - b)).catch(() => '')
@@ -130,8 +153,9 @@ export async function viewYou() {
         <p class="txt">${labelFor(S.books, planDays(x.p)[x.d] || [], true)}</p></a>`;
     }
   });
-  box.innerHTML = html;
+  box.innerHTML = html + (todos.length > quantos ? '<button class="btn secondary" data-mais style="margin-top:16px">Ver mais</button>' : '');
   box.onclick = async e => {
+    if ('mais' in e.target.dataset) { quantos += 40; return refaz(); }
     const t = e.target.dataset; const x = shown[t.img ?? t.share ?? t.un ?? t.edit];
     if (!x) return;
     const i = +(t.img ?? t.share ?? t.un ?? t.edit);
@@ -150,24 +174,23 @@ export async function viewSettings() {
   setHeader(null); setTab('you');
   if (!S.stats) await loadStats();
   const plan = activePlan();
-  $view.innerHTML = `${head('ajustes')}
-    <div class="settings">
-      <a href="#/notificacoes">${ICON.bell}<span class="grow">Avisos dos grupos</span>${ICON.chevron}</a>
-      <a href="#/grupos">${ICON.people}<span class="grow">Meus grupos</span>${ICON.chevron}</a>
-      <a href="#/instalar">${ICON.share}<span class="grow">Como instalar em outro aparelho</span>${ICON.chevron}</a>
-      <p class="muted small" style="margin:14px 0 0">Fundo do app</p>${fundosHTML()}
-      <div class="field"><span>Tamanho da letra</span><div class="stepper"><button data-f="-1" aria-label="Diminuir">A−</button><b id="fsz">${prefs.fontSize}</b><button data-f="1" aria-label="Aumentar">A+</button></div></div>
-    </div>
+  setHeader('Ajustes', '#/eu');
+  const linha = (ico, id, t, d = '') => `<button class="aj" id="${id}">${ico}<span class="grow">${t}${d ? `<span class="muted small">${d}</span>` : ''}</span>${ICON.chevron}</button>`;
+  $view.innerHTML = `<h1 class="page-title">Ajustes</h1>
+    <h2 class="sec">Leitura</h2>
+    <p class="muted small" style="margin:0">Fundo do app</p>${fundosHTML()}
+    <div class="field"><span>Tamanho da letra</span><div class="stepper"><button data-f="-1" aria-label="Diminuir">A−</button><b id="fsz">${prefs.fontSize}</b><button data-f="1" aria-label="Aumentar">A+</button></div></div>
+    <button class="aj" id="offline">${ICON.plan}<span class="grow" id="offT">Guardar a Bíblia para ler sem internet</span>${ICON.chevron}</button>
     <h2 class="sec">Notificações no celular</h2>
     <div id="pushBox"><p class="muted small">Carregando…</p></div>
-    <h2 class="sec">Mais</h2>
-    <button class="btn secondary" id="ics" ${plan ? '' : 'disabled'}>Pôr o lembrete também no calendário</button>
-    <button class="btn secondary" id="offline" style="margin-top:10px">Guardar a Bíblia para ler sem internet</button>
+    <button class="aj" id="ics" ${plan ? '' : 'disabled'}>${ICON.bell}<span class="grow">Pôr o lembrete no calendário</span>${ICON.chevron}</button>
     <h2 class="sec">Conta</h2>
-    <p class="muted small" style="margin:-4px 0 12px">${esc(S.me.user.email || '')}</p>
-    <div class="row"><button class="btn secondary" id="editName">Mudar nome</button><button class="btn secondary" id="changePw">Trocar senha</button></div>
-    <button class="btn secondary" id="logout" style="margin-top:10px">Sair</button>
-    <button class="btn secondary danger" id="delAcc" style="margin-top:10px">Excluir minha conta</button>
+    ${linha(ICON.pen, 'editName', esc(S.me.user.name), esc(S.me.user.email || ''))}
+    ${linha(ICON.note, 'recCod', 'Código para recuperar a conta', S.me.user.recovery ? 'Você já tem um. Toque para trocar' : 'Você ainda não tem um')}
+    ${linha(ICON.pen, 'changePw', 'Trocar senha')}
+    <a class="aj" href="#/eu/dados">${ICON.people}<span class="grow">Meus dados<span class="muted small">Ver, baixar ou excluir a conta</span></span>${ICON.chevron}</a>
+    <a class="aj" href="#/instalar">${ICON.share}<span class="grow">Instalar em outro aparelho</span>${ICON.chevron}</a>
+    <button class="btn secondary" id="logout" style="margin-top:16px">Sair</button>
     ${window.DEMO_API ? '<h2 class="sec">Demonstração</h2><p class="muted small" style="margin:-4px 0 12px">Esta prévia usa dados de exemplo, guardados só neste navegador.</p><button class="btn secondary" id="resetDemo">Recomeçar a demonstração</button>' : ''}
     <h2 class="sec">Sobre o texto</h2>
     <p class="credits">Todas as Escrituras citadas são da <b>Bíblia Livre (BLIVRE)</b>, Copyright © Diego Santos, Mario Sérgio e Marco Teles, <a href="https://sites.google.com/site/biblialivre/" target="_blank" rel="noopener">sites.google.com/site/biblialivre</a>, fevereiro de 2018. Licença <a href="https://creativecommons.org/licenses/by/3.0/br/" target="_blank" rel="noopener">Creative Commons Atribuição 3.0 Brasil</a>. Reprodução permitida. Edição Textus Receptus, sem notas de rodapé.</p>
@@ -178,10 +201,11 @@ export async function viewSettings() {
   document.getElementById('resetDemo')?.addEventListener('click', () => window.resetDemo());
   if (plan) document.getElementById('ics').onclick = () => makeICS(plan);
   document.getElementById('offline').onclick = async e => {
-    const btn = e.currentTarget; btn.disabled = true; let n = 0;
+    const bt = e.currentTarget, btn = document.getElementById('offT'); bt.disabled = true; let n = 0;
     try { for (const b of S.books) { await getBook(b.id); btn.textContent = `Guardando… ${++n} de 66 livros`; } btn.textContent = 'A Bíblia está guardada neste aparelho'; }
-    catch { btn.textContent = 'Não deu certo. Toque para tentar de novo'; btn.disabled = false; }
+    catch { btn.textContent = 'Não deu certo. Toque para tentar de novo'; bt.disabled = false; }
   };
+  document.getElementById('recCod').onclick = novoCodigoSheet;
   document.getElementById('editName').onclick = () => {
     const d = sheet(`<p class="sheet-title">Seu nome</p><input id="nn" class="full" maxlength="60" value="${esc(S.me.user.name)}" aria-label="Nome">
       <div class="row" style="margin-top:14px"><button class="btn secondary" data-close>Cancelar</button><button class="btn primary" id="sv">Salvar</button></div>`);
@@ -207,10 +231,6 @@ export async function viewSettings() {
     await forgetDevice();
     try { await api('POST', '/auth/logout'); } catch {}
     S.me = null; S.stats = null; clearSnapshot(); location.hash = '#/'; S.render();
-  };
-  document.getElementById('delAcc').onclick = async () => {
-    if (!await ask('Excluir sua conta? Seus planos, marcações, anotações, publicações e os grupos que você criou serão apagados para sempre.', 'Excluir minha conta', true)) return;
-    try { await api('DELETE', '/me'); S.me = null; clearSnapshot(); toast('Conta excluída'); location.hash = '#/'; S.render(); } catch (e) { fail(e); }
   };
 }
 /* notificações: ligar/desligar, horário do lembrete e o que avisar */

@@ -1,5 +1,5 @@
 // Telas dos estudos ("Os sinais de Jesus" e "Um ano na Palavra"): capa, lista, leitura do dia, compromisso e certificado.
-import { S, esc, prefs, savePrefs, toast, sheet, planName, planInfo, labelFor, fmtShort, addDays, ICON, download, fail } from '../core.js';
+import { S, esc, prefs, savePrefs, toast, sheet, planName, planDays, planInfo, labelFor, fmtShort, addDays, ICON, download, fail } from '../core.js';
 import { GENRES, genreOf } from '../path.js';
 import { newNote } from '../notes.js';
 import { SINAIS, PARTES, INTRO } from './sinais.js';
@@ -157,7 +157,7 @@ export function bindStudyDay(plan, i, root) {
 }
 
 /* ---------- certificado (imagem) ---------- */
-async function certificado(plan) {
+export async function certificado(plan) {
   try {
     await Promise.all([document.fonts.load('700 60px Literata'), document.fonts.load('italic 500 40px Literata'), document.fonts.load('500 34px "IBM Plex Sans"')]).catch(() => {});
     const nome = prefs.compromissos?.[plan.id]?.nome || S.me.user.name;
@@ -165,7 +165,7 @@ async function certificado(plan) {
     const cv = document.createElement('canvas'); cv.width = 1080; cv.height = 1350;
     const x = cv.getContext('2d');
     x.fillStyle = '#f5f6f1'; x.fillRect(0, 0, 1080, 1350);
-    const arte = (plan.kind === 'e-sinais' ? cena(34, { on: true }) : simbolo('cidade')).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="560" ')
+    const arte = (plan.kind === 'e-sinais' ? cena(34, { on: true }) : simbolo(plan.kind === 'e-ano' ? 'cidade' : 'caminho')).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="560" ')
       .replace('xMidYMid', 'xMidYMax').replace('</defs>', '</defs><style>.b{opacity:0}</style>');
     const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(arte); await img.decode();
     x.drawImage(img, 0, 0, 1080, 560);
@@ -174,7 +174,7 @@ async function certificado(plan) {
     x.fillText(nome, 540, 780);
     x.strokeStyle = '#d99a1e'; x.lineWidth = 5; x.beginPath(); x.moveTo(420, 826); x.lineTo(660, 826); x.stroke();
     x.font = '500 40px Literata, serif'; x.fillStyle = '#1d2433';
-    (plan.kind === 'e-sinais' ? ['concluiu o estudo', '“Os sinais de Jesus”', 'e leu 35 milagres nos Evangelhos.'] : ['leu a Bíblia inteira,', 'de Gênesis a Apocalipse,', 'no plano “Um ano na Palavra”.']).forEach((l, k) => x.fillText(l, 540, 910 + k * 58));
+    (plan.kind === 'e-sinais' ? ['concluiu o estudo', '“Os sinais de Jesus”', 'e leu 35 milagres nos Evangelhos.'] : plan.kind === 'e-ano' ? ['leu a Bíblia inteira,', 'de Gênesis a Apocalipse,', 'no plano “Um ano na Palavra”.'] : ['concluiu o plano', `“${planName(plan).length > 38 ? planName(plan).slice(0, 36) + '…' : planName(plan)}”`, `em ${planDays(plan).length} dias de leitura.`]).forEach((l, k) => x.fillText(l, 540, 910 + k * 58));
     x.font = 'italic 500 34px Literata, serif'; x.fillStyle = '#5d6b2e';
     x.fillText(plan.kind === 'e-sinais' ? '“É o Senhor!”' : '“Tua palavra é lâmpada para os meus pés.”', 540, 1130);
     x.font = '500 28px "IBM Plex Sans", sans-serif'; x.fillText(plan.kind === 'e-sinais' ? 'João 21:7' : 'Salmo 119:105', 540, 1178);

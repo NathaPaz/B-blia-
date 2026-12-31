@@ -1,7 +1,7 @@
 // Gerado a partir de schema.sql: as tabelas são criadas sozinhas na primeira requisição.
 // Se mudar schema.sql, atualize esta lista também.
 export const SCHEMA = [
-  'CREATE TABLE IF NOT EXISTS users ( id TEXT PRIMARY KEY, google_sub TEXT UNIQUE, email TEXT, name TEXT NOT NULL, picture TEXT, password_hash TEXT, created_at INTEGER NOT NULL )',
+  'CREATE TABLE IF NOT EXISTS users ( id TEXT PRIMARY KEY, google_sub TEXT UNIQUE, email TEXT, name TEXT NOT NULL, picture TEXT, password_hash TEXT, created_at INTEGER NOT NULL, recovery_hash TEXT, consent_at INTEGER, consent_version TEXT )',
   'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)',
   'CREATE TABLE IF NOT EXISTS login_attempts ( key TEXT NOT NULL, at INTEGER NOT NULL )',
   'CREATE INDEX IF NOT EXISTS idx_attempts ON login_attempts(key, at)',
@@ -41,6 +41,14 @@ export const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS push_queue ( id TEXT PRIMARY KEY, user_id TEXT NOT NULL, tag TEXT, payload TEXT NOT NULL, created_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0 )',
   'CREATE INDEX IF NOT EXISTS idx_push_queue_time ON push_queue(created_at)',
   'CREATE TABLE IF NOT EXISTS push_log ( user_id TEXT NOT NULL, kind TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (user_id, kind, day) )',
+  // passar a liderança: vale quando a pessoa aceita
+  'CREATE TABLE IF NOT EXISTS handovers ( community_id TEXT PRIMARY KEY, to_id TEXT NOT NULL, created_at INTEGER NOT NULL )',
+  // encontros do grupo: roteiro em JSON e quem vai
+  "CREATE TABLE IF NOT EXISTS meetings ( id TEXT PRIMARY KEY, community_id TEXT NOT NULL, day TEXT NOT NULL, time TEXT NOT NULL DEFAULT '', place TEXT NOT NULL DEFAULT '', theme TEXT NOT NULL DEFAULT '', steps TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL )",
+  'CREATE INDEX IF NOT EXISTS idx_meetings ON meetings(community_id, day)',
+  'CREATE TABLE IF NOT EXISTS rsvps ( meeting_id TEXT NOT NULL, user_id TEXT NOT NULL, going INTEGER, present INTEGER, PRIMARY KEY (meeting_id, user_id) )',
+  // versículos para memorizar
+  'CREATE TABLE IF NOT EXISTS memory ( user_id TEXT NOT NULL, book TEXT NOT NULL, chapter INTEGER NOT NULL, verse INTEGER NOT NULL, verse_to INTEGER NOT NULL, box INTEGER NOT NULL DEFAULT 0, due TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (user_id, book, chapter, verse, verse_to) )',
 ];
 
 // Ajustes para bancos criados com uma versão anterior (erros de "coluna já existe" são ignorados).
@@ -57,4 +65,7 @@ export const UPGRADES = [
   'ALTER TABLE posts ADD COLUMN answer TEXT',
   "ALTER TABLE docs ADD COLUMN kind TEXT NOT NULL DEFAULT ''",
   'ALTER TABLE docs ADD COLUMN pinned_at INTEGER',
+  'ALTER TABLE users ADD COLUMN recovery_hash TEXT',
+  'ALTER TABLE users ADD COLUMN consent_at INTEGER',
+  'ALTER TABLE users ADD COLUMN consent_version TEXT',
 ];

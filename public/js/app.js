@@ -1,4 +1,7 @@
 // Roteador, entrada (login) e inicialização.
+import { viewLogin, viewDados, pedeConsentimento } from './conta.js';
+import { viewMemoria } from './memoria.js';
+import { viewAno } from './ano.js';
 import {
   S, $view, api, fail, toast, esc, setHeader, setTab, setMe, loadSnapshot, enviaFila, reloadMe, getBooks, prefs, savePrefs, toISO, todayDate,
 } from './core.js';
@@ -33,52 +36,6 @@ async function afterLogin() {
   if (pending && location.hash !== target) location.hash = target;
   else render();
 }
-let loginMode = 'entrar';
-async function viewLogin() {
-  setHeader(null); setTab('');
-  const code = (location.hash.match(/^#\/convite\/(\w+)/) || [])[1];
-  if (code) { sessionStorage.setItem('convite', code); loginMode = 'criar'; }
-  let invite = null;
-  if (code) { try { invite = await api('GET', `/invites/${code}`); } catch {} }
-  const criar = loginMode === 'criar';
-  $view.innerHTML = `
-    <div class="login">
-      ${ribbonHTML()}
-      <h1>A Bíblia, um pouco por dia.</h1>
-      <p class="lede">Escolha um plano, marque o que tocou você, escreva no seu diário e leia junto com seu grupo. A faixa acima são os 66 livros: seu caminho começa nela.</p>
-      ${invite ? `<div class="invite-note"><p class="muted" style="margin:0">Você foi convidado para o grupo</p><p class="display" style="font-size:22px;margin:2px 0">${esc(invite.name)}</p><p class="muted small" style="margin:0">Crie sua conta ou entre para participar.</p></div>` : ''}
-      <div class="tabs" role="tablist">
-        <button role="tab" aria-selected="${!criar}" data-mode="entrar">Entrar</button>
-        <button role="tab" aria-selected="${criar}" data-mode="criar">Criar conta</button>
-      </div>
-      <form id="authForm" class="auth-form" novalidate>
-        ${criar ? '<label>Seu nome<input id="aName" autocomplete="name" maxlength="60" required></label>' : ''}
-        <label>E-mail<input id="aEmail" type="email" autocomplete="email" inputmode="email" autocapitalize="none" maxlength="200" required></label>
-        <label>Senha${criar ? ' <span class="muted small">(pelo menos 8 caracteres)</span>' : ''}
-          <span class="pw"><input id="aPass" type="password" autocomplete="${criar ? 'new-password' : 'current-password'}" minlength="8" maxlength="200" required><button type="button" class="link-btn small" id="showPw">Mostrar</button></span></label>
-        <p class="form-error" id="aErr" role="alert" hidden></p>
-        <button class="btn primary" id="aGo">${criar ? 'Criar conta' : 'Entrar'}</button>
-      </form>
-      ${criar ? '' : '<p class="muted small">Esqueceu a senha? Por enquanto, peça ajuda a quem administra o app.</p>'}
-      <p class="small muted">Ao continuar, você concorda com a <a href="privacidade.html" style="text-decoration:underline">política de privacidade</a>.</p>
-    </div>`;
-  $view.querySelectorAll('[data-mode]').forEach(b => (b.onclick = () => { loginMode = b.dataset.mode; viewLogin(); }));
-  const pw = document.getElementById('aPass');
-  document.getElementById('showPw').onclick = e => { const show = pw.type === 'password'; pw.type = show ? 'text' : 'password'; e.target.textContent = show ? 'Esconder' : 'Mostrar'; };
-  const err = document.getElementById('aErr');
-  document.getElementById('authForm').onsubmit = async e => {
-    e.preventDefault();
-    const go = document.getElementById('aGo');
-    const body = { email: document.getElementById('aEmail').value.trim(), password: pw.value };
-    if (criar) body.name = document.getElementById('aName').value.trim();
-    if (criar && !body.name) { err.textContent = 'Digite seu nome.'; err.hidden = false; return; }
-    go.disabled = true; err.hidden = true;
-    try { await api('POST', criar ? '/auth/register' : '/auth/login', body); await afterLogin(); }
-    catch (x) { err.textContent = x.message; err.hidden = false; go.disabled = false; }
-  };
-  document.getElementById(criar ? 'aName' : 'aEmail').focus();
-}
-
 /* ---------- dia de uso (perseverança) ---------- */
 async function startDay() {
   const today = toISO(todayDate());
@@ -126,7 +83,7 @@ export async function render(keepScroll) {
     document.getElementById('tentaDeNovo').onclick = () => { booted = false; render(); };
     return;
   }
-  if (!S.me) { await viewLogin(); return; }
+  if (!S.me) { await viewLogin(afterLogin); return; }
   if (prefs.lastActivity !== toISO(todayDate()) + S.me.user.id) startDay(); // app ficou aberto de um dia para o outro
   const h = location.hash.replace(/^#/, '') || '/';
   let m, keep = false;
@@ -134,7 +91,7 @@ export async function render(keepScroll) {
   else if (h === '/ler') return goRead();
   else if (h === '/notificacoes') await viewNotifications();
   else if (h === '/planos') viewPlans();
-  else if ((m = h.match(/^\/novo\/([\w-]+)$/))) viewNewConfig(m[1]);
+  else if ((m = h.match(/^\/novo\/([\w-]+)(?:\/(\d+))?$/))) viewNewConfig(m[1], +m[2]);
   else if ((m = h.match(/^\/plano\/([\w-]+)\/dia\/(\d+)$/))) await viewDay(m[1], +m[2]);
   else if ((m = h.match(/^\/plano\/([\w-]+)$/))) viewPlan(m[1]);
   else if (h === '/biblia' || h === '/biblia/livros' || h === '/descubra') viewBible();
@@ -142,17 +99,21 @@ export async function render(keepScroll) {
   else if ((m = h.match(/^\/biblia\/(\w+)\/(\d+)(?:\/(\d+))?$/))) keep = await viewChapter(m[1], +m[2], m[3] && +m[3]);
   else if (h === '/grupos' || h === '/feed' || h === '/comunidades') { if (h !== '/grupos') return location.replace('#/grupos'); await viewGroups(); }
   else if (h === '/comunidades/nova') viewNewCommunity();
-  else if ((m = h.match(/^\/comunidade\/([\w-]+)$/))) await viewCommunity(m[1]);
+  else if ((m = h.match(/^\/comunidade\/([\w-]+)(\/lider)?$/))) await viewCommunity(m[1], !!m[2]);
   else if ((m = h.match(/^\/convite\/(\w+)$/))) await viewInvite(m[1]);
   else if (h === '/eu') await viewYou();
   else if (h === '/eu/notas' || h === '/notas') { if (h === '/notas') return location.replace('#/eu/notas'); await viewNotesTab(); }
   else if ((m = h.match(/^\/nota\/([\w-]+)$/))) await viewNote(m[1]);
   else if (h === '/eu/marcos') await viewMilestones();
   else if (h === '/eu/ajustes') await viewSettings();
+  else if (h === '/eu/dados') viewDados();
+  else if (h === '/memorizar') viewMemoria();
+  else if (h === '/ano') await viewAno();
   else if (h.startsWith('/voce') || h === '/perfil' || h === '/ajustes') return location.replace('#/eu');
   else if (h === '/novo') return location.replace('#/planos');
   else { location.replace('#/'); return; }
   if (!keep) scrollTo(0, keepScroll ? y : 0);
+  pedeConsentimento();
 }
 S.render = render;
 addEventListener('hashchange', () => render());

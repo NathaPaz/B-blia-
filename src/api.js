@@ -7,6 +7,7 @@ import { vapid, rememberSite, enqueue, drain } from './push.js';
 const BOOKS = 'GEN EXO LEV NUM DEU JOS JDG RUT 1SA 2SA 1KI 2KI 1CH 2CH EZR NEH EST JOB PSA PRO ECC SNG ISA JER LAM EZK DAN HOS JOL AMO OBA JON MIC NAM HAB ZEP HAG ZEC MAL MAT MRK LUK JHN ACT ROM 1CO 2CO GAL EPH PHP COL 1TH 2TH 1TI 2TI TIT PHM HEB JAS 1PE 2PE 1JN 2JN 3JN JUD REV'.split(' ');
 const COLORS = ['yellow', 'green', 'blue', 'pink', 'orange', 'purple'];
 const SESSION_DAYS = 60;
+const CONSENT = '2026-12'; // versão da política de privacidade. Mudou algo importante? Troque aqui e todos aceitam de novo
 const now = () => Date.now();
 const uid = () => crypto.randomUUID();
 
@@ -125,6 +126,7 @@ async function renewSession(env, request, user, res) {
   return res;
 }
 const publicUser = u => ({ id: u.id, name: u.name, email: u.email, picture: u.picture });
+const accountUser = u => ({ ...publicUser(u), recovery: !!u.recovery_hash, consent: u.consent_version === CONSENT });
 
 /* ---------- consultas reutilizadas ---------- */
 async function myPlans(env, userId) {
@@ -172,6 +174,9 @@ async function deleteCommunity(env, id) {
     env.DB.prepare('DELETE FROM members WHERE community_id = ?').bind(id),
     env.DB.prepare('DELETE FROM notifications WHERE community_id = ?').bind(id),
     env.DB.prepare('DELETE FROM docs WHERE community_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM rsvps WHERE meeting_id IN (SELECT id FROM meetings WHERE community_id = ?)').bind(id),
+    env.DB.prepare('DELETE FROM meetings WHERE community_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM handovers WHERE community_id = ?').bind(id),
     // os planos dos membros continuam como planos pessoais
     env.DB.prepare('UPDATE plans SET community_id = NULL WHERE community_id = ?').bind(id),
     env.DB.prepare('DELETE FROM communities WHERE id = ?').bind(id),
@@ -190,18 +195,71 @@ route('POST', '/auth/register', async ({ env, request, body }) => {
   const name = str(body.name, 60, { required: true, name: 'Nome' });
   const email = emailOf(body.email);
   const password = passwordOf(body.password);
+  if (body.consent !== true) fail(400, 'Para criar a conta, marque que você concorda com a política de privacidade');
   const ip = 'ip:' + (request.headers.get('cf-connecting-ip') || 'local');
   const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM login_attempts WHERE key = ? AND at > ?').bind('reg:' + ip, now() - 3600000).first();
   if (recent.n >= 80) fail(429, 'Muitas contas criadas daqui agora há pouco. Tente de novo mais tarde.');
   if (await env.DB.prepare('SELECT 1 AS x FROM users WHERE email = ?').bind(email).first()) fail(409, 'Já existe uma conta com esse e-mail. Toque em “Entrar”.');
   const user = { id: uid(), email, name, picture: null, created_at: now() };
+  const code = recoveryCode();
   await env.DB.batch([
-    env.DB.prepare('INSERT INTO users (id, email, name, picture, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(user.id, email, name, null, await hashPassword(password), user.created_at),
+    env.DB.prepare('INSERT INTO users (id, email, name, picture, password_hash, created_at, recovery_hash, consent_at, consent_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(user.id, email, name, null, await hashPassword(password), user.created_at, await sha256(plainCode(code)), user.created_at, CONSENT),
     env.DB.prepare('INSERT INTO login_attempts (key, at) VALUES (?, ?)').bind('reg:' + ip, now()),
   ]);
-  return json({ user: publicUser(user) }, 200, { 'set-cookie': await startSession(env, request, user.id) });
+  return json({ user: publicUser(user), recoveryCode: code }, 200, { 'set-cookie': await startSession(env, request, user.id) });
 }, { auth: false });
+
+/* Código para recuperar a conta: 12 letras e números. O banco guarda só o resumo (hash); cada código vale uma vez. */
+const recoveryCode = () => [...crypto.getRandomValues(new Uint8Array(12))].map(n => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n % 32]).join('').replace(/(.{4})(?=.)/g, '$1-');
+const plainCode = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+route('POST', '/auth/recover', async ({ env, request, body }) => {
+  const email = emailOf(body.email), next = passwordOf(body.password);
+  await countAttempt(env, [['rec:' + email, 8], ['ip:' + (request.headers.get('cf-connecting-ip') || 'local'), 80]]);
+  const user = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first();
+  if (!user?.recovery_hash || (await sha256(plainCode(body.code))) !== user.recovery_hash) fail(400, 'E-mail ou código não conferem. Veja se copiou o código inteiro.');
+  const code = recoveryCode();
+  const r = await env.DB.prepare('UPDATE users SET password_hash = ?, recovery_hash = ? WHERE id = ? AND recovery_hash = ?').bind(await hashPassword(next), await sha256(plainCode(code)), user.id, user.recovery_hash).run();
+  if (!r.meta.changes) fail(409, 'Este código já foi usado');
+  await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id).run();
+  await clearAttempts(env, 'rec:' + email); await clearAttempts(env, 'email:' + email);
+  return json({ user: publicUser(user), recoveryCode: code }, 200, { 'set-cookie': await startSession(env, request, user.id) });
+}, { auth: false });
+// código novo (precisa da senha); o anterior deixa de valer
+route('POST', '/me/recovery', async ({ env, user, body }) => {
+  await countAttempt(env, [['senha:' + user.id, 8]]);
+  if (!(await checkPassword(String(body.password || ''), user.password_hash))) fail(400, 'A senha está incorreta');
+  await clearAttempts(env, 'senha:' + user.id);
+  const code = recoveryCode();
+  await env.DB.prepare('UPDATE users SET recovery_hash = ? WHERE id = ?').bind(await sha256(plainCode(code)), user.id).run();
+  return json({ recoveryCode: code });
+});
+route('POST', '/me/consent', async ({ env, user }) => {
+  await env.DB.prepare('UPDATE users SET consent_at = ?, consent_version = ? WHERE id = ?').bind(now(), CONSENT, user.id).run();
+  return json({ ok: true });
+});
+// tudo o que o app guarda sobre a pessoa (LGPD, art. 18)
+route('GET', '/me/export', async ({ env, user }) => {
+  const all = (sql, n = 1) => env.DB.prepare(sql).bind(...Array(n).fill(user.id)).all().then(r => r.results);
+  const [plans, verses, notes, docs, groups, posts, comments, reactions, prayers, memory, meetings, days, settings, devices] = await Promise.all([
+    myPlans(env, user.id),
+    all('SELECT book, chapter, verse, color, created_at FROM saved_verses WHERE user_id = ? ORDER BY created_at'),
+    all('SELECT book, chapter, verse, verse_to, text, created_at, updated_at FROM notes WHERE user_id = ? ORDER BY created_at'),
+    all('SELECT d.title, d.body, d.created_at, d.updated_at, c.name AS group_name FROM docs d LEFT JOIN communities c ON c.id = d.community_id WHERE d.owner_id = ? ORDER BY d.created_at'),
+    all('SELECT c.name, m.role, m.joined_at FROM members m JOIN communities c ON c.id = m.community_id WHERE m.user_id = ?'),
+    all('SELECT c.name AS group_name, p.type, p.text, p.verse_book, p.verse_chapter, p.verse_from, p.verse_to, p.private, p.answer, p.created_at FROM posts p JOIN communities c ON c.id = p.community_id WHERE p.user_id = ? ORDER BY p.created_at'),
+    all('SELECT text, created_at FROM comments WHERE user_id = ? ORDER BY created_at'),
+    all('SELECT emoji, created_at FROM reactions WHERE user_id = ?'),
+    all('SELECT created_at FROM prayers WHERE user_id = ?'),
+    all('SELECT book, chapter, verse, verse_to, box, due FROM memory WHERE user_id = ?'),
+    all('SELECT m.day, m.theme, r.going, r.present FROM rsvps r JOIN meetings m ON m.id = r.meeting_id WHERE r.user_id = ?'),
+    all('SELECT day FROM activity_days WHERE user_id = ? ORDER BY day'),
+    all('SELECT * FROM user_settings WHERE user_id = ?'),
+    all('SELECT created_at FROM push_subs WHERE user_id = ?'),
+  ]);
+  return json({ user: { name: user.name, email: user.email, created_at: user.created_at, consent_at: user.consent_at, consent_version: user.consent_version },
+    plans, verses, notes, docs, groups, posts, comments, reactions, prayers, memory, meetings, days: days.map(d => d.day), settings, devices });
+});
 
 route('POST', '/auth/login', async ({ env, request, body }) => {
   const email = emailOf(body.email);
@@ -238,16 +296,19 @@ route('POST', '/auth/logout', async ({ env, request }) => {
 }, { auth: false });
 
 route('GET', '/me', async ({ env, user }) => {
-  const [plans, verses, notes] = await Promise.all([
+  const [plans, verses, notes, memory] = await Promise.all([
     myPlans(env, user.id),
     env.DB.prepare('SELECT id, book, chapter, verse, color, created_at FROM saved_verses WHERE user_id = ? ORDER BY created_at DESC').bind(user.id).all(),
     env.DB.prepare('SELECT id, book, chapter, verse, verse_to, text, created_at, updated_at FROM notes WHERE user_id = ? ORDER BY updated_at DESC').bind(user.id).all(),
+    env.DB.prepare('SELECT book, chapter, verse, verse_to, box, due FROM memory WHERE user_id = ? ORDER BY due, created_at').bind(user.id).all(),
   ]);
-  return json({ user: publicUser(user), plans, verses: verses.results, notes: notes.results });
+  return json({ user: accountUser(user), plans, verses: verses.results, notes: notes.results, memory: memory.results });
 });
 
 route('DELETE', '/me', async ({ env, user }) => {
-  const owned = (await env.DB.prepare('SELECT id FROM communities WHERE owner_id = ?').bind(user.id).all()).results;
+  // grupo com outras pessoas não some junto: antes, passa para alguém que aceite ou é excluído de propósito
+  const owned = (await env.DB.prepare('SELECT c.id, c.name, (SELECT COUNT(*) FROM members m WHERE m.community_id = c.id) AS n FROM communities c WHERE c.owner_id = ?').bind(user.id).all()).results;
+  if (owned.some(c => c.n > 1)) fail(409, 'Você lidera um grupo com outras pessoas. Passe a liderança ou exclua o grupo antes.');
   for (const c of owned) await deleteCommunity(env, c.id);
   const u = user.id;
   await env.DB.batch([
@@ -261,7 +322,12 @@ route('DELETE', '/me', async ({ env, user }) => {
     env.DB.prepare('DELETE FROM plans WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM saved_verses WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM notes WHERE user_id = ?').bind(u),
-    env.DB.prepare('DELETE FROM docs WHERE owner_id = ? AND community_id IS NULL').bind(u),
+    env.DB.prepare('DELETE FROM docs WHERE owner_id = ?').bind(u),
+    env.DB.prepare('UPDATE docs SET updated_by = owner_id WHERE updated_by = ?').bind(u),
+    env.DB.prepare('DELETE FROM memory WHERE user_id = ?').bind(u),
+    env.DB.prepare('DELETE FROM rsvps WHERE user_id = ?').bind(u),
+    env.DB.prepare('DELETE FROM handovers WHERE to_id = ?').bind(u),
+    env.DB.prepare('DELETE FROM login_attempts WHERE key IN (?, ?)').bind('senha:' + u, 'rec:' + user.email),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM activity_days WHERE user_id = ?').bind(u),
     env.DB.prepare('DELETE FROM votd_likes WHERE user_id = ?').bind(u),
@@ -443,15 +509,19 @@ route('GET', '/communities/:id', async ({ env, user, params, url }) => {
     LEFT JOIN plans p ON p.user_id = m.user_id AND p.community_id = m.community_id
     WHERE m.community_id = ? ORDER BY u.name COLLATE NOCASE`).bind(Number.isInteger(today) ? today : -1, c.id).all()).results; // ordem alfabética: não é ranking
   const leader = me.role === 'owner' ? 1 : 0;
-  const [week, pinned, open] = await Promise.all([
+  const [week, pinned, open, hand, meeting] = await Promise.all([
     // os últimos 7 dias do plano, de cada pessoa
     env.DB.prepare('SELECT p.user_id, d.day FROM plan_days d JOIN plans p ON p.id = d.plan_id WHERE p.community_id = ? AND d.day BETWEEN ? AND ?').bind(c.id, today - 6, today).all(),
     env.DB.prepare('SELECT p.id, p.text, p.verse_text, p.created_at, u.name AS author_name FROM posts p JOIN users u ON u.id = p.user_id WHERE p.community_id = ? AND p.pinned_at IS NOT NULL AND p.private = 0 ORDER BY p.pinned_at DESC LIMIT 1').bind(c.id).first(),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM posts WHERE community_id = ? AND type = 'oracao' AND answered_at IS NULL AND (private = 0 OR user_id = ? OR ? = 1)").bind(c.id, user.id, leader).first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM posts WHERE community_id = ? AND type = 'oracao' AND answered_at IS NULL AND (private = 0 OR user_id = ? OR private = ?)").bind(c.id, user.id, leader || -1).first(),
+    env.DB.prepare('SELECT h.to_id, u.name FROM handovers h JOIN users u ON u.id = h.to_id WHERE h.community_id = ?').bind(c.id).first(),
+    env.DB.prepare('SELECT * FROM meetings WHERE community_id = ? AND day >= ? ORDER BY day, time LIMIT 1').bind(c.id, isoDate(url.searchParams.get('date') || new Date().toISOString().slice(0, 10))).first(),
   ]);
   for (const m of members) m.week = week.results.filter(w => w.user_id === m.id).map(w => w.day);
   return json({
     pinned: pinned || null, openPrayers: open.n,
+    handover: hand && (leader || hand.to_id === user.id) ? { to: hand.to_id, name: hand.name } : null,
+    meeting: meeting ? (await withRsvps(env, [meeting], user, leader))[0] : null,
     id: c.id, name: c.name, description: c.description, ownerId: c.owner_id, role: me.role,
     inviteCode: c.invite_code,
     plan: c.plan_kind ? { kind: c.plan_kind, days: c.plan_days, start: c.plan_start } : null,
@@ -475,8 +545,9 @@ route('POST', '/communities/:id/code', async ({ env, user, params }) => {
 });
 route('POST', '/communities/:id/leave', async ({ env, user, params }) => {
   const m = await requireMember(env, params.id, user);
-  if (m.role === 'owner') fail(400, 'Quem criou a comunidade não pode sair; exclua a comunidade');
+  if (m.role === 'owner') fail(400, 'Você lidera este grupo. Para sair, passe a liderança para outra pessoa.');
   await env.DB.batch([
+    env.DB.prepare('DELETE FROM handovers WHERE community_id = ? AND to_id = ?').bind(params.id, user.id),
     env.DB.prepare('DELETE FROM members WHERE community_id = ? AND user_id = ?').bind(params.id, user.id),
     env.DB.prepare('UPDATE plans SET community_id = NULL WHERE community_id = ? AND user_id = ?').bind(params.id, user.id),
   ]);
@@ -489,11 +560,135 @@ route('DELETE', '/communities/:id/members/:uid', async ({ env, user, params }) =
   const code = inviteCode(); // o código antigo deixa de valer: quem foi removido não volta sozinho
   await env.DB.batch([
     env.DB.prepare('UPDATE communities SET invite_code = ? WHERE id = ?').bind(code, params.id),
+    env.DB.prepare('DELETE FROM handovers WHERE community_id = ? AND to_id = ?').bind(params.id, params.uid),
     env.DB.prepare('DELETE FROM members WHERE community_id = ? AND user_id = ?').bind(params.id, params.uid),
     env.DB.prepare('UPDATE plans SET community_id = NULL WHERE community_id = ? AND user_id = ?').bind(params.id, params.uid),
   ]);
   return json({ ok: true, inviteCode: code });
 });
+/* ---------- passar a liderança ---------- */
+route('POST', '/communities/:id/handover', async ({ env, ctx, user, params, body }) => {
+  const m = await requireMember(env, params.id, user);
+  if (m.role !== 'owner') fail(403, 'Só quem lidera pode passar a liderança');
+  if (body.to === user.id || typeof body.to !== 'string' || !(await membership(env, params.id, body.to))) fail(400, 'Escolha alguém do grupo');
+  const c = await env.DB.prepare('SELECT name FROM communities WHERE id = ?').bind(params.id).first();
+  await env.DB.prepare('INSERT OR REPLACE INTO handovers (community_id, to_id, created_at) VALUES (?, ?, ?)').bind(params.id, body.to, now()).run();
+  await notify(env, { to: body.to, actor: user.id, type: 'handover', community: params.id });
+  await pushNow(env, ctx, [body.to], { title: `${user.name} quer passar a liderança para você`, body: `Grupo ${c.name}. Abra para aceitar ou recusar.`, url: `#/comunidade/${params.id}`, tag: 'lider' + params.id.slice(0, 8) });
+  return json({ ok: true });
+});
+route('POST', '/communities/:id/handover/accept', async ({ env, ctx, user, params }) => {
+  await requireMember(env, params.id, user);
+  const c = await env.DB.prepare('SELECT * FROM communities WHERE id = ?').bind(params.id).first();
+  // tira o convite antes: só vale uma vez, e só para quem foi escolhido
+  const r = await env.DB.prepare('DELETE FROM handovers WHERE community_id = ? AND to_id = ?').bind(params.id, user.id).run();
+  if (!r.meta.changes) fail(404, 'Este convite não vale mais');
+  await env.DB.batch([
+    env.DB.prepare("UPDATE members SET role = 'member' WHERE community_id = ? AND role = 'owner'").bind(params.id),
+    env.DB.prepare("UPDATE members SET role = 'owner' WHERE community_id = ? AND user_id = ?").bind(params.id, user.id),
+    env.DB.prepare('UPDATE communities SET owner_id = ? WHERE id = ?').bind(user.id, params.id),
+    // pedidos reservados foram feitos a quem liderava: a nova liderança não os vê
+    env.DB.prepare('UPDATE posts SET private = 2 WHERE community_id = ? AND private = 1').bind(params.id),
+  ]);
+  await groupNews(env, ctx, { community: params.id, actor: user.id, type: 'leader', msg: { title: `${user.name} agora lidera o grupo`, body: c.name, url: `#/comunidade/${params.id}`, tag: 'lider' + params.id.slice(0, 8) } });
+  return json({ ok: true });
+});
+// quem lidera desiste, ou a pessoa escolhida recusa
+route('DELETE', '/communities/:id/handover', async ({ env, user, params }) => {
+  const m = await requireMember(env, params.id, user);
+  const h = await env.DB.prepare('SELECT * FROM handovers WHERE community_id = ?').bind(params.id).first();
+  if (h && m.role !== 'owner' && h.to_id !== user.id) fail(403, 'Sem permissão');
+  if (h) {
+    await env.DB.prepare('DELETE FROM handovers WHERE community_id = ?').bind(params.id).run();
+    if (h.to_id === user.id) {
+      const c = await env.DB.prepare('SELECT owner_id FROM communities WHERE id = ?').bind(params.id).first();
+      await notify(env, { to: c.owner_id, actor: user.id, type: 'handno', community: params.id });
+    }
+  }
+  return json({ ok: true });
+});
+
+/* ---------- encontros do grupo ---------- */
+// quem vai aparece para todos; a presença, só para quem lidera
+async function withRsvps(env, list, user, leader) {
+  if (!list.length) return [];
+  const rows = (await env.DB.prepare('SELECT r.*, u.name, u.picture FROM rsvps r JOIN users u ON u.id = r.user_id WHERE r.meeting_id IN (SELECT value FROM json_each(?)) ORDER BY u.name COLLATE NOCASE')
+    .bind(JSON.stringify(list.map(m => m.id))).all()).results;
+  return list.map(m => {
+    const r = rows.filter(x => x.meeting_id === m.id), who = v => r.filter(x => x.going === v).map(x => ({ id: x.user_id, name: x.name, picture: x.picture }));
+    return { id: m.id, day: m.day, time: m.time, place: m.place, theme: m.theme, steps: JSON.parse(m.steps), going: who(1), not: who(0).length, mine: r.find(x => x.user_id === user.id)?.going ?? null,
+      ...(leader ? { present: r.filter(x => x.present).map(x => x.user_id) } : {}) };
+  });
+}
+function meetingFields(b) {
+  const time = str(b.time, 5);
+  if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) fail(400, 'horário inválido');
+  if (!Array.isArray(b.steps) || b.steps.length > 12) fail(400, 'roteiro inválido');
+  const steps = b.steps.map(s => ({ t: str(s?.t, 60, { required: true, name: 'Nome da parte' }), min: int(s?.min ?? 0, 0, 240, 'minutos'), ref: str(s?.ref, 60, { name: 'Passagem' }), text: str(s?.text, 3000, { name: 'Texto' }) }));
+  return [isoDate(b.day), time, str(b.place, 120, { name: 'Lugar' }), str(b.theme, 120, { name: 'Tema' }), JSON.stringify(steps)];
+}
+async function meetingOf(env, user, id, lead) {
+  const m = await env.DB.prepare('SELECT * FROM meetings WHERE id = ?').bind(id).first() || fail(404, 'Encontro não encontrado');
+  const me = await requireMember(env, m.community_id, user);
+  if (lead && me.role !== 'owner') fail(403, 'Só quem lidera pode fazer isso');
+  return { m, me };
+}
+route('GET', '/communities/:id/meetings', async ({ env, user, params, url }) => {
+  const me = await requireMember(env, params.id, user), date = isoDate(url.searchParams.get('date') || '');
+  const [next, past] = await env.DB.batch([
+    env.DB.prepare('SELECT * FROM meetings WHERE community_id = ? AND day >= ? ORDER BY day, time LIMIT 10').bind(params.id, date),
+    env.DB.prepare('SELECT * FROM meetings WHERE community_id = ? AND day < ? ORDER BY day DESC LIMIT 10').bind(params.id, date),
+  ]);
+  const all = await withRsvps(env, [...next.results, ...past.results], user, me.role === 'owner');
+  return json({ next: all.slice(0, next.results.length), past: all.slice(next.results.length) });
+});
+route('POST', '/communities/:id/meetings', async ({ env, ctx, user, params, body }) => {
+  const m = await requireMember(env, params.id, user);
+  if (m.role !== 'owner') fail(403, 'Só quem lidera marca o encontro');
+  const f = meetingFields(body), id = uid();
+  await env.DB.prepare('INSERT INTO meetings (id, community_id, day, time, place, theme, steps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(id, params.id, ...f, now()).run();
+  const c = await env.DB.prepare('SELECT name FROM communities WHERE id = ?').bind(params.id).first();
+  const when = new Date(f[0] + 'T12:00:00Z').toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }) + (f[1] ? `, às ${f[1]}` : '');
+  await groupNews(env, ctx, { community: params.id, actor: user.id, type: 'meeting', text: when, msg: { title: `${c.name}: encontro marcado`, body: `${when}. Você vai?`, url: `#/comunidade/${params.id}`, tag: 'encontro' + params.id.slice(0, 8) } });
+  return json({ id });
+});
+route('PUT', '/meetings/:id', async ({ env, user, params, body }) => {
+  await meetingOf(env, user, params.id, true);
+  await env.DB.prepare('UPDATE meetings SET day = ?, time = ?, place = ?, theme = ?, steps = ? WHERE id = ?').bind(...meetingFields(body), params.id).run();
+  return json({ ok: true });
+});
+route('DELETE', '/meetings/:id', async ({ env, user, params }) => {
+  await meetingOf(env, user, params.id, true);
+  await env.DB.batch([env.DB.prepare('DELETE FROM rsvps WHERE meeting_id = ?').bind(params.id), env.DB.prepare('DELETE FROM meetings WHERE id = ?').bind(params.id)]);
+  return json({ ok: true });
+});
+route('PUT', '/meetings/:id/going', async ({ env, user, params, body }) => {
+  const { m, me } = await meetingOf(env, user, params.id);
+  const v = body.going === null ? null : body.going ? 1 : 0;
+  await env.DB.prepare('INSERT INTO rsvps (meeting_id, user_id, going) VALUES (?, ?, ?) ON CONFLICT (meeting_id, user_id) DO UPDATE SET going = excluded.going').bind(params.id, user.id, v).run();
+  return json((await withRsvps(env, [m], user, me.role === 'owner'))[0]);
+});
+route('PUT', '/meetings/:id/present', async ({ env, user, params, body }) => {
+  const { m } = await meetingOf(env, user, params.id, true);
+  if (typeof body.user !== 'string' || !(await membership(env, m.community_id, body.user))) fail(400, 'Pessoa não encontrada no grupo');
+  await env.DB.prepare('INSERT INTO rsvps (meeting_id, user_id, present) VALUES (?, ?, ?) ON CONFLICT (meeting_id, user_id) DO UPDATE SET present = excluded.present').bind(params.id, body.user, body.present ? 1 : 0).run();
+  return json({ ok: true });
+});
+
+/* ---------- versículos para memorizar ---------- */
+const memKey = b => { const v = int(b.verse, 1, 200, 'versículo'), to = int(b.verse_to ?? v, v, v + 9, 'versículo'); return [book(b.book), int(b.chapter, 1, 150, 'capítulo'), v, to]; };
+route('PUT', '/memory', async ({ env, user, body }) => { // guarda um versículo novo ou o resultado do treino
+  const k = memKey(body), box = int(body.box, 0, 6, 'etapa'), due = isoDate(body.due);
+  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM memory WHERE user_id = ?').bind(user.id).first();
+  if (n.n >= 300) fail(400, 'Você já tem 300 versículos na lista');
+  await env.DB.prepare('INSERT INTO memory (user_id, book, chapter, verse, verse_to, box, due, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET box = excluded.box, due = excluded.due').bind(user.id, ...k, box, due, now()).run();
+  return json({ ok: true });
+});
+route('POST', '/memory/remove', async ({ env, user, body }) => {
+  await env.DB.prepare('DELETE FROM memory WHERE user_id = ? AND book = ? AND chapter = ? AND verse = ? AND verse_to = ?').bind(user.id, ...memKey(body)).run();
+  return json({ ok: true });
+});
+
 route('DELETE', '/communities/:id', async ({ env, user, params }) => {
   const m = await requireMember(env, params.id, user);
   if (m.role !== 'owner') fail(403, 'Só quem criou pode excluir');
@@ -507,7 +702,8 @@ export const REACTIONS = ['🙏', '❤️', '🙌', '🔥', '👏', '😂', '�
 // Tipos: palavra, versículo, pedido de oração, aviso (só quem criou o grupo) e conversa da leitura do dia
 const POST_TYPES = ['palavra', 'versiculo', 'oracao', 'aviso', 'leitura'];
 // Pedido reservado: só quem escreveu e quem criou o grupo veem. A regra vale aqui no servidor, em toda consulta.
-const canSee = (p, user, role) => !p.private || p.user_id === user.id || role === 'owner';
+// private: 1 = quem pediu e quem lidera; 2 = só quem pediu (a liderança mudou depois do pedido)
+const canSee = (p, user, role) => !p.private || p.user_id === user.id || (p.private === 1 && role === 'owner');
 const verseList = (v, from, to) => {
   if (!Array.isArray(v)) return null;
   const l = [...new Set(v.map(x => int(x, from, to, 'versículo')))].sort((x, y) => x - y);
@@ -545,7 +741,7 @@ route('GET', '/communities/:id/posts', async ({ env, user, params, url }) => {
   const posts = (await env.DB.prepare(`
     SELECT p.*, u.name AS author_name, u.picture AS author_picture
     FROM posts p JOIN users u ON u.id = p.user_id
-    WHERE p.community_id = ? AND p.created_at < ? AND (p.private = 0 OR p.user_id = ? OR ? = 1) ${where.join(' ')}
+    WHERE p.community_id = ? AND p.created_at < ? AND (p.private = 0 OR p.user_id = ? OR p.private = ?) ${where.join(' ')}
     ORDER BY p.created_at DESC LIMIT ${day !== null ? 60 : 20}`).bind(params.id, before, user.id, m.role === 'owner' ? 1 : 0, ...args).all()).results;
   return json(await withExtras(env, posts));
 });
@@ -663,7 +859,7 @@ route('POST', '/posts/:id/comments', async ({ env, ctx, user, body, params }) =>
     await notify(env, { to: p.user_id, actor: user.id, type: 'comment', community: p.community_id, post: p.id, text: prayer ? '🙏 Pedido de oração' : text.slice(0, 140) });
     await pushNow(env, ctx, [p.user_id], { title: gname, body: prayer ? `${user.name} respondeu ao seu pedido de oração` : `${user.name} comentou na sua publicação: ${cut(text)}`, url: `#/comunidade/${p.community_id}`, tag: groupTag(p.community_id), urgency: 'high' });
   }
-  await groupNews(env, ctx, {
+  if (p.private !== 2) await groupNews(env, ctx, {
     community: p.community_id, actor: user.id, type: 'gcomment', post: p.id, text: prayer ? '🙏 Pedido de oração' : text.slice(0, 140), exclude: [p.user_id], only: p.private ? 'owner' : null,
     msg: { title: gname, body: prayer ? `${user.name} respondeu a um pedido de oração` : `${user.name} comentou: ${cut(text)}`, url: `#/comunidade/${p.community_id}`, tag: groupTag(p.community_id) },
   });
@@ -876,7 +1072,7 @@ route('GET', '/feed', async ({ env, user, url }) => {
     SELECT p.*, u.name AS author_name, u.picture AS author_picture, c.name AS community_name, m.role AS my_role
     FROM posts p JOIN members m ON m.community_id = p.community_id AND m.user_id = ?
     JOIN users u ON u.id = p.user_id JOIN communities c ON c.id = p.community_id
-    WHERE p.created_at < ? AND (p.private = 0 OR p.user_id = ? OR m.role = 'owner') ORDER BY p.created_at DESC LIMIT 20`).bind(user.id, before, user.id).all()).results;
+    WHERE p.created_at < ? AND (p.private = 0 OR p.user_id = ? OR (p.private = 1 AND m.role = 'owner')) ORDER BY p.created_at DESC LIMIT 20`).bind(user.id, before, user.id).all()).results;
   return json(await withExtras(env, posts));
 });
 
