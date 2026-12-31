@@ -1,7 +1,9 @@
 // Service worker: funciona offline. Mude VERSION a cada nova publicação.
-const VERSION = 'v16';
+const VERSION = 'v17';
 const SHELL = `shell-${VERSION}`;
 const DATA = 'biblia-dados-v1'; // texto bíblico (não muda entre versões do app)
+// livros com o texto corrigido: a cópia guardada no aparelho é trocada pela nova
+const CORRIGIDOS = ['data/bible/LUK.json'];
 const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/plans.js', 'js/core.js', 'js/reader.js', 'js/views-home.js', 'js/views-plans.js', 'js/views-bible.js', 'js/views-community.js', 'js/views-you.js', 'js/path.js', 'js/install.js', 'js/notes.js', 'js/push.js', 'js/estudos/estudo.js', 'js/estudos/sinais.js', 'js/estudos/ano.js', 'js/estudos/cenas.js', 'js/mapa/mapa.js', 'js/mapa/indice.js', 'js/mapa/tela.js', 'js/mapa/dados.js', 'js/mapa/geo.js', 'js/mapa/previa.js', 'css/mapa.css', 'data/mapa/base.json', 'data/mapa/lugares.json', 'data/mapa/jornadas.json', 'icons/badge-96.png', 'fonts/literata-latin-opsz-normal.woff2', 'fonts/literata-latin-opsz-italic.woff2', 'fonts/ibm-plex-sans-latin-400-normal.woff2', 'fonts/ibm-plex-sans-latin-500-normal.woff2', 'fonts/ibm-plex-sans-latin-600-normal.woff2', 'data/books.json',
   'manifest.webmanifest', 'privacidade.html', 'icons/icon-192.png', 'icons/icon-512.png'];
 
@@ -11,7 +13,8 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(
     keys.filter(k => k !== SHELL && k !== DATA).map(k => caches.delete(k))
-  )).then(() => self.clients.claim()));
+  )).then(() => caches.open(DATA)).then(c => Promise.all(CORRIGIDOS.map(f => c.delete(new URL(f, self.registration.scope).href))))
+    .then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
@@ -22,7 +25,7 @@ self.addEventListener('fetch', e => {
     e.respondWith(caches.open(DATA).then(async c => {
       const hit = await c.match(e.request);
       if (hit) return hit;
-      const res = await fetch(e.request);
+      const res = await fetch(e.request, { cache: 'no-cache' }); // sempre a versão atual do servidor
       if (res.ok) c.put(e.request, res.clone());
       return res;
     }));
